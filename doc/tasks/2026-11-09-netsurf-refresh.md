@@ -2,25 +2,29 @@
 
 - 任务标识：2026-11-09-netsurf-refresh
 - 状态：已阻塞
-- 用户最新指令：2026-11-13 提供“页面已锁定/空闲过久”截图并要求自主完成；在已授权使用 Chrome 保存密码的前提下检查并接入站内空闲解锁，不再停留于可行性答复。
+- 用户最新指令：2026-11-23 适配 https://sunnypt.top/user/details 的资料读取与刷新，继续保留独立签到结果。
 - 启用方式：明确长任务条件；跨运行诊断、规则实现和浏览器验证。
 
 ## 一、需求定义
+REQ-005：适配 SunnyPT 当前本人详情页。验收：基于实际页面或站点公开客户端证据读取账号指标；只读刷新不依赖签到请求、不输出凭据，回归与正式 Chrome 结果分别记录。
 REQ-001：修复 CARPT 的账号刷新，验收为读取当前账号指标且刷新状态成功。REQ-002：识别其他失败站点并对有证据的相同问题修复。范围仅只读资料刷新，不提交签到、不绕过验证、不修改其他设置。
 REQ-003：用户已确认 Chrome 自动填充 PigGo 凭据。资料刷新/既有签到任务遇到登录失效时，用原浏览器完成一次普通登录并继续原任务；缺失填充、未知表单、验证码或登录未确认均停止。账号密码不新增存储、消息传输或日志输出。REQ-001/002 的资料刷新仍不提交签到；REQ-003 普通登录为用户最新授权的增量范围。
 REQ-004：适配截图中的 PigGo 空闲锁定。验收：精确识别 /locked 的 #idle-lock-title 和 form.step-up；使用 Chrome 填充的当前密码调用官方控件一次，验证真实解除锁定并刷新本人资料。没有自动填充时明确提示选择 Chrome 密码候选；本次允许通过正常浏览器界面选择已保存密码。系统身份验证和验证码交给用户，不提取密码库。
 
 ## 二、总体架构
+REQ-005 当前证据：正式 v0.4.107 读到 bonus/ratio，但上传下载与等级为空。SunnyPT 公开 Next.js 客户端 /user/details 使用 uploaded/downloaded 格式化容量字符串、seed_points 做种积分、title 或 class 对应等级名；继续沿现有会话和本人接口读取，不新增认证请求。UNIT-006 在 profile-api.js 单独适配 SunnyPT，保留其他站点原字节转换。
 background inspectSite -> 内容脚本 freshSnapshot -> 同源首页/本人详情 -> piggo.profile -> saveResult 独立 refreshState。已安装目录是本仓库扩展；正式 Chrome 无 CDP。使用临时扩展诊断页读取脱敏失败原因与页面结构，通过 UI Automation 读取结果，结束删除诊断页。
 REQ-001/002 接口：兼容原有 inspect 消息及 profile/refreshState 数据结构；REQ-003 新增 IF-003 独立登录许可。
 REQ-003 目标流程：freshPage -> 恢复登录 -> Chrome 填充后的可见同源登录表单 -> 持久化单次提交许可 -> 点击官方登录按钮 -> 当前页面出现本人资料才确认登录 -> 原 freshPage。登录许可与签到 operation 分开；失败提交记录跨任务/重载保留，直到真实已登录页面清除。默认仅 PigGo 启用，不扩大其他站点范围。
 
 ## 三、单元设计
+UNIT-006：profile-api.js 的 SunnyPT 专用转换保留合法容量字符串，兼容旧字节数；seed_points 映射 seedingPoints，title 优先、class 参照站点当前公开等级表。格式化容量不反算分享率，未知等级和无效容量不制造数值。只读契约不变；manifest 0.4.108 与 contentRevision 同步以重新注入新适配。
 UNIT-001：site-rules.js/piggo.js 的 CARPT 页面解析；基于实际 DOM 收窄本人资料区域。UNIT-002：如现场证实请求失败，调整 content.js 刷新读取策略，不放宽登录或安全校验。UNIT-003：对应 Node 和 Playwright 回归，模拟网络和页面结构，不访问真实签到。
 UNIT-004：piggo.js 校验登录控件、路径、表单目标和人工验证；content.js 等待填充及许可后点击一次；background.js 管理独立 browserLoginAttempt 许可、截止时间、设置重查及登录核验。未知结构安全停止，不猜测凭据或发起额外认证接口请求。
 UNIT-005：锁定页精确路径与 DOM 适配，复用 IF-003 许可；保留当前锁定页，不跳转登录页。官方 StepUp 是 Vue submit.prevent 处理的默认 GET 表单，提交时仅通知网站 input/change 与官方 submit 处理器，始终阻止原生 GET 回退，避免凭据进入 URL。未确认解锁继续保留单次保护。
 
 ## 四、执行任务
+TASK-009/010：已完成。REQ-005 -> UNIT-006 -> profile-api.js、108版本修订 -> TEST-008/009，正式刷新已成功。当前请求下一步唯一动作：无。整体已阻塞仅保留 REQ-002 其他站点外部遗留，本次 SunnyPT 已完成。
 TASK-001/002 已完成；TASK-003 原七站整体成功验收仍有外部遗留，未在本次重复执行。TASK-004/005/006 已完成（正式锁定恢复成功；普通重新登录以本地浏览器测试为证据）。TASK-007 站内锁定结构调查：已完成；TASK-008 适配及验证：已完成。
 最新 REQ-004 已完成；整体已阻塞仅保留 REQ-002 原外部站点遗留，不表示本次 PigGo 解锁未完成。当前请求下一步唯一动作：无。
 基线：保留上一轮未提交的刷新修复；扩展 manifest 0.4.105。
@@ -62,6 +66,7 @@ REQ-004 准备门禁：通过；2026-11-13 当前正式 Chrome PID13068、PigGo 
 2026-11-09 Asia/Singapore：开始只读现场诊断，未提交签到，未改变配置。
 
 ## 十四、完成摘要
+REQ-005 已完成：SunnyPT 当前详情页容量、等级及做种积分适配，正式 Chrome 0.4.108 刷新成功；详见 2026-11-23 检查点。
 REQ-001/002 详见 2026-11-09 最终检查点；REQ-003 自动填充表单的单次登录恢复已实现。REQ-004 /locked 正式解锁及资料刷新已完成，详细证据见 2026-11-13 检查点。
 
 2026-11-09 用户补充截图明确七站：CarPT、Free Farm、HXPT、PigGo、PTSBao、SunnyPT、XingYunGePT；REQ-002 范围更新为全部七站逐项验收。CARPT 现场首页请求 HTTP200 耗时6.6秒，本人详情资料可解析；旧刷新错误首页超时。Free Farm refreshState=error/ambiguous，已增加只读资料允许解析；CARPT 新鲜导航避免重复 fetch，修正魔力值 [使用] 解析。准备门禁通过。浏览器 CARPT 回归通过，Free Farm 测试捕获到初次注入的 observed 更新签到状态，需按真实前置状态验证资料刷新保持状态。
@@ -142,3 +147,13 @@ TASK-001 调查已完成；TASK-002 代码与回归已完成；TASK-003 可用�
 - 回滚：撤回本次 /locked 专用分支并重载扩展；保留已有账号、Cookie、browserLoginAttempt 单次保护及此前刷新修复。
 - 门禁：REQ-004 准备/源码/实站完成门禁均通过；TASK-007/008 已完成，当前请求无下一步。原REQ-002其他站点外部遗留仍保留，未在本轮复测。
 - 临时 login-diagnostic 页面、脚本及标签在交付前清理；源码改动未提交或推送。
+
+## 最终检查点（2026-11-23，SunnyPT 本人详情）
+
+- REQ-005 / UNIT-006 / TASK-009/010 已完成。DEF-007：原接口将格式化 uploaded/downloaded 交给 Number 转换而丢失数据，class 数字不被等级规范化接受，seed_points 未映射。当前本人页与公开 Next.js 客户端确认字段格式，SunnyPT 专用适配已修复。
+- DEC-004：继续使用已支持的本人资料接口；问题是响应字段格式变化。IF-001 read(...,{dataOnly:true}) 及 profile/refreshState 契约保持不变，不新增认证接口或凭据存储。
+- TEST-008：profile-api/content/sites Node 34/34；test_sunny_profile_browser.py 1/1；既有 test_profile_refresh_browser.py 4/4，共39项通过。新增浏览器测试确认全部请求为GET且无attendance请求，签到状态及确认日期逐字段保持，原详情页不导航，结果不含会话字符串。新增Node用例先复现2项失败，修复后通过，覆盖当前容量格式、零值、等级边界、旧字节兼容及无效数据。
+- TEST-009：正式 Chrome PID15196，既有扩展真实 runtime.reload 后确认manifest 0.4.108；dashboard.html 可信来源的官方 inspect/background:true 核验 refreshState=success，时间2026-11-23T11:57:47.272Z。等级海贼新人、上传7.10 GB、下载0.00 KB、做种积分和魔力精确值均已读取，与详情页对应。
+- 正式诊断框架会触发 Dashboard 自身被动检查，前后 signinState 完整对象比较为false，不将其声称为独立只读保持证据；该项由 TEST-008 隔离浏览器回归证明。正式结果签到仍为already_done。未发送签到提交请求或修改用户设置。
+- node --check profile-api.js/content.js/background.js 与 git diff --check 通过，未重复无关全量测试。临时 sunny-* 诊断标签已清理，正式Dashboard已重新打开，临时源码与本机回传服务交付前清理。未提交、未推送。
+- 回滚：撤销 SunnyPT专用转换和108版本修订后重载，不迁移或删除storage/Cookie。REQ-005 准备/源码/正式刷新完成门禁通过；历史 REQ-002 其他维护站遗留本轮未重新验证。当前请求下一步唯一动作：无。

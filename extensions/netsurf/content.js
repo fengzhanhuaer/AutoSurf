@@ -1,6 +1,6 @@
 (() => {
   const version = chrome.runtime.getManifest().version;
-  const contentRevision = "2026-11-13-piggo-unlock-v107";
+  const contentRevision = "2026-11-23-sunny-profile-v108";
   const suppressAuto = globalThis.NetSurfReadOnlyInjection === true;
   delete globalThis.NetSurfReadOnlyInjection;
   if (globalThis.NetSurfContentStarted === contentRevision) return;

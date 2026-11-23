@@ -17,6 +17,18 @@
     return {level: rank.name || rank.title || rank.level || data.roleName || null, bonus: String(count.bonus ?? count.seedBonus ?? "") || null, seedingPoints: seedingPoints === undefined ? null : String(seedingPoints), uploaded: size(uploaded), downloaded: size(downloaded), ratio: ratio === null ? null : String(ratio)};
   }
 
+  function sunnyProfile(data) {
+    // SunnyPT's current details API returns display units, not byte counts.
+    const ranks = ["漂泊之人", "海贼新人", "船团精英", "海贼船长", "过亿海贼", "超新星", "王下七武海", "海上皇帝", "海贼王", "传说海贼", "天龙人", "隐世豪杰", "CP0", "本部中将", "海军大将", "五老星", "海军元帅"];
+    const numeric = value => typeof value === "number" && Number.isFinite(value) && value >= 0 || typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
+    const capacity = value => typeof value === "string" && /^\d+(?:\.\d+)?\s+(?:B|[KMGTPE]i?B)$/i.test(value.trim()) ? value.trim() : numeric(value) ? size(value) : null;
+    const level = typeof data.title === "string" && data.title.trim() || (typeof data.class === "string" && !/^\d+$/.test(data.class) ? data.class.trim() : numeric(data.class) && Number.isInteger(Number(data.class)) ? ranks[Number(data.class)] : null) || null;
+    const stats = profile("zhuque", {...data, class: {name: level}, bonus: data.seed_bonus ?? data.bonus, seedingPoints: data.seed_points ?? data.seedingPoints});
+    // Rounded display values cannot reconstruct the server's share ratio.
+    if (data.ratio == null && ![data.uploaded, data.downloaded].every(numeric)) stats.ratio = null;
+    return {...stats, uploaded: capacity(data.uploaded), downloaded: capacity(data.downloaded)};
+  }
+
   async function read(origin, kind, signal, environment = root, {dataOnly = false} = {}) {
     const host = new URL(origin).hostname.replace(/^www\./, "");
     const hosts = {mteam: ["kp.m-team.cc"], zhuque: ["zhuque.in"], rousi: ["rousi.pro", "rousi.zip"], sunny: ["sunnypt.top"]};
@@ -135,7 +147,7 @@
     } else {
       const data = bodies[0].data;
       if (!data || !data.id && !data.username) return {status: "login_required", message: "资料接口没有返回当前账号"};
-      stats = profile("zhuque", {...data, class: {name: data.title || data.class}, bonus: data.seed_bonus ?? data.bonus});
+      stats = sunnyProfile(data);
     }
     if (dataOnly) return {status: "profile_only", profile: stats, diagnostic: {path: paths.at(-1), httpStatus: 200, accountFound: true, entries: []}};
     const done = attended(kind, bodies.at(-1));

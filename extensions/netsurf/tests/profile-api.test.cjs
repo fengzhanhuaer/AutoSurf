@@ -117,6 +117,40 @@ function modernFixture(kind, confirmed = true) {
   return {runtime, posts: () => posts, origin: kind === "rousi" ? "https://rousi.pro" : "https://sunnypt.top"};
 }
 
+async function sunnyDetails(data) {
+  const fixture = modernFixture("sunny");
+  const fetch = fixture.runtime.fetch;
+  fixture.runtime.fetch = (url, options) => {
+    assert.doesNotMatch(url, /attendance/, "profile refresh must stay independent of attendance");
+    return new URL(url).pathname === "/api/v1/user/details/info"
+      ? Promise.resolve(new Response(JSON.stringify({data: {id: 42, ...data}}))) : fetch(url, options);
+  };
+  return api.read(fixture.origin, "sunny", undefined, fixture.runtime, {dataOnly: true});
+}
+
+test("SunnyPT details preserve formatted traffic and read themed ranks and seed points", async () => {
+  const result = await sunnyDetails({class: 1, title: "", uploaded: "7.10 GB", downloaded: "0.00 KB", ratio: 0, seed_bonus: 288929.25, seed_points: 38740.5});
+  assert.equal(result.status, "profile_only");
+  assert.deepEqual(result.profile, {level: "海贼新人", uploaded: "7.10 GB", downloaded: "0.00 KB", ratio: "0", bonus: "288929.25", seedingPoints: "38740.5"});
+  assert.equal((await sunnyDetails({class: 0})).profile.level, "漂泊之人");
+  assert.equal((await sunnyDetails({class: 16})).profile.level, "海军元帅");
+  assert.equal((await sunnyDetails({class: 2, title: "自定义头衔"})).profile.level, "自定义头衔");
+});
+
+test("SunnyPT rejects invalid capacities and does not derive a ratio from formatted rounded totals", async () => {
+  for (const uploaded of [null, "", "unavailable", "7.10 GB trailing", "-1 GB", {}, "Infinity"] ) {
+    const result = await sunnyDetails({class: 99, uploaded, downloaded: "0.00 KB"});
+    assert.equal(result.profile.uploaded, null);
+    assert.equal(result.profile.ratio, null);
+    assert.equal(result.profile.level, null);
+  }
+  const result = await sunnyDetails({uploaded: "1.25 TiB", downloaded: "512 MiB", seed_points: 0});
+  assert.equal(result.profile.uploaded, "1.25 TiB");
+  assert.equal(result.profile.downloaded, "512 MiB");
+  assert.equal(result.profile.seedingPoints, "0");
+  assert.equal(result.profile.ratio, null);
+});
+
 test("modern trackers read only account and attendance APIs and omit session tokens", async () => {
   for (const kind of ["rousi", "sunny"]) {
     const fixture = modernFixture(kind);
