@@ -83,6 +83,7 @@
     },
     "pt.0ff.cc": {
       homePaths: ["/"],
+      transferLabel: /^传输$/,
       profileSelector: ".n8-hero",
       profileLevelSelector: ".n8-hero .n8-rank",
       profileStatSelector: ".n8-deck-grid > .n8-cell",
@@ -243,7 +244,9 @@
       profileLevelSelector: ".usermenu__name-row > .sticker",
       profileStatSelector: ".usermenu__stats > .userstat",
       ownAccountPath: "/my",
-      accountSelector: '.usermenu__links a[href="/my"], .cute-top-profile a[href]',
+      ownAccountPattern: /^\/users\/\d+$/,
+      accountSelector: '.usermenu__name-row > a.usermenu__name[href], .usermenu__links a[href="/my"], .cute-top-profile a[href]',
+      detailProfile: {rows: ".up-grid .up-row", label: ".up-row__label > span", value: ".up-row__value", level: ".up-hero__class"},
       hiddenAttendanceSelector: ".cute-top-profile__dropdown a.cute-top-profile__attendance-link",
       homePaths: ["/"],
       refreshInNewPage: true,

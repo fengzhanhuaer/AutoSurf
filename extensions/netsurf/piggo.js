@@ -306,12 +306,15 @@
     const urls = links.map(link => {
       try {
         const target = new URL(link.getAttribute("href"), origin);
+        if (rule?.ownAccountPattern && target.origin === origin && !target.search && !target.hash && rule.ownAccountPattern.test(target.pathname)) return target.href;
         target.hash = "";
         if (rule?.ownAccountPath && target.origin === origin && target.pathname === rule.ownAccountPath && !target.search) return target.href;
         return target.origin === origin && target.pathname === (rule?.accountPath || "/userdetails.php") && /^\d+$/.test(target.searchParams.get("id")) && [...target.searchParams.keys()].length === 1 ? target.href : null;
       } catch { return null; }
     }).filter(Boolean);
-    return new Set(urls).size === 1 ? urls[0] : null;
+    const preferred = rule?.ownAccountPattern ? urls.filter(url => rule.ownAccountPattern.test(new URL(url).pathname)) : [];
+    const candidates = preferred.length ? preferred : urls;
+    return new Set(candidates).size === 1 ? candidates[0] : null;
   }
 
   function classLink(document, details = false) {
@@ -403,6 +406,15 @@
       if (value) values[field] = value;
     }
     if (details) {
+      if (rule?.detailProfile) {
+        for (const row of document.querySelectorAll(rule.detailProfile.rows)) {
+          const label = row.querySelector(rule.detailProfile.label)?.textContent.trim();
+          const value = row.querySelector(rule.detailProfile.value)?.textContent.trim();
+          for (const [field, pattern] of Object.entries(aliases)) if (label && value && pattern.test(label)) values[field] = value;
+        }
+        const levels = Array.from(document.querySelectorAll(rule.detailProfile.level)).map(element => strictLevel(element.textContent)).filter(Boolean);
+        if (new Set(levels).size === 1) values.level = levels[0];
+      }
       if (rule?.detailProfilePatterns) for (const element of document.querySelectorAll('div.text')) {
         const source = element.textContent.replace(/\s+/g, " ").trim();
         for (const [field, pattern] of Object.entries(rule.detailProfilePatterns)) {

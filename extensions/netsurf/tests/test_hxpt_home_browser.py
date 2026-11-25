@@ -66,7 +66,7 @@ async def test_current_account_home_status_is_scoped(change, expected):
             }''', change)
             assert result['status'] == expected, result
             assert result['profile'] == dict(level='Extreme User', bonus='128,282', uploaded='8.7 TB', downloaded='23.4 GB', ratio='INF', seedingPoints=None)
-            assert result['account'] == ORIGIN + '/my'
+            assert result['account'] == ORIGIN + '/users/42'
             if expected == 'ready':
                 assert result['control'] == ('mhome-strip__btn' if change == 'mobile' else 'brand-button')
         finally:
@@ -92,6 +92,10 @@ async def test_rendered_home_lifecycle_never_uses_legacy_php_or_resubmits(tmp_pa
                 nonlocal checked_today
                 path = urlsplit(r.request.url).path
                 requests.append((r.request.method, path))
+                if path == '/users/42':
+                    assert mode in ['readonly', 'pending'] and r.request.method == 'GET'
+                    await r.fulfill(content_type='text/html; charset=utf-8', body=ACCOUNT)
+                    return
                 if path == '/api/v1/attendance':
                     assert r.request.method == 'GET'
                     if mode == 'status_redirect':

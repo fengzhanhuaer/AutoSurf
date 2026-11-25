@@ -9,7 +9,7 @@ from playwright.async_api import async_playwright
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("site_id,theme", [("carpt.net", "legacy"), ("pt.0ff.cc", "legacy"), ("pt.0ff.cc", "n8")])
+@pytest.mark.parametrize("site_id,theme", [("carpt.net", "legacy"), ("pt.0ff.cc", "legacy"), ("pt.0ff.cc", "n8"), ("pt.0ff.cc", "n8-details")])
 async def test_profile_refresh_with_slow_home_fetch_or_ambiguous_attendance(tmp_path, site_id, theme):
     source = Path(__file__).resolve().parents[1]
     extension = tmp_path / "extension"
@@ -23,7 +23,7 @@ async def test_profile_refresh_with_slow_home_fetch_or_ambiguous_attendance(tmp_
       </div><a href="/attendance.php">签到得魔力</a>'''
     if site_id == "pt.0ff.cc":
         header += '<a href="/attendance.php">签到得魔力</a>'
-    if theme == "n8":
+    if theme.startswith("n8"):
         header = '''<meta charset="utf-8"><section class="n8-hero">
           <a href="/userdetails.php?id=42">个人中心</a><a href="/attendance.php">签到得魔力</a>
           <span class="n8-rank">User</span><div class="n8-deck-grid">
@@ -36,6 +36,18 @@ async def test_profile_refresh_with_slow_home_fetch_or_ambiguous_attendance(tmp_
     details = header + '''<table><tr><td>等级</td><td>User</td></tr>
       <tr><td>魔力值</td><td>1,916,018.7</td></tr>
       <tr><td>做种积分</td><td>1,683,454.6</td></tr></table>'''
+    if theme == "n8-details":
+        details = header + '''<table>
+          <tr><td class="rowhead">传输</td><td class="rowfollow"><table>
+            <tr><td class="embedded"><strong>分享率</strong>: <font>28.476</font>（<strong>实际分享率</strong>：1.403）</td></tr>
+            <tr><td class="embedded"><strong>上传量</strong>: 939.67 GB</td>
+              <td class="embedded">&nbsp;&nbsp;<strong>下载量</strong>: 33.00 GB</td></tr>
+            <tr><td><strong>实际上传量</strong>: 480.17 GB</td>
+              <td><strong>实际下载量</strong>: 342.23 GB</td></tr></table></td></tr>
+          <tr><td>等级</td><td><img alt="User" title="User" src="/pic/user.gif"></td></tr>
+          <tr><td>魔力值</td><td>1,405,701.0 <a href="/bonus-log.php?uid=42">[明细]</a></td></tr>
+          <tr><td>做种积分</td><td>1,094,026.0 <span>(更新时间: 2026-11-25 08:09:03)</span></td></tr>
+          </table><a href="/userdetails.php?id=99" class="ExtremeUser_Name">另一用户</a>'''
     requests = []
     async with async_playwright() as playwright:
         context = await playwright.chromium.launch_persistent_context(
@@ -48,6 +60,8 @@ async def test_profile_refresh_with_slow_home_fetch_or_ambiguous_attendance(tmp_
                 path = urlsplit(request.url).path
                 requests.append((request.method, path, request.is_navigation_request()))
                 assert request.method == "GET" and path != "/attendance.php"
+                if path == "/userdetails.php":
+                    assert urlsplit(request.url).query == "id=42", "Only the current account may be requested"
                 if site_id == "carpt.net" and path == "/index.php" and not request.is_navigation_request():
                     await asyncio.sleep(6)
                 await route.fulfill(content_type="text/html; charset=utf-8", body=details if path == "/userdetails.php" else header)
@@ -63,7 +77,7 @@ async def test_profile_refresh_with_slow_home_fetch_or_ambiguous_attendance(tmp_
             existing = await context.new_page()
             await existing.goto(f"https://{site_id}/userdetails.php?id=42")
             await worker.evaluate("async () => await actionQueue")
-            if theme == "n8":
+            if theme.startswith("n8"):
                 assert await worker.evaluate("""async () => {
                     const [tab] = await chrome.tabs.query({url:'https://pt.0ff.cc/*'});
                     await ensureContent(tab, 'pt.0ff.cc');
@@ -74,9 +88,12 @@ async def test_profile_refresh_with_slow_home_fetch_or_ambiguous_attendance(tmp_
             before = await worker.evaluate("async siteId => (await readState(siteId)).lastResult", site_id)
             result = await worker.evaluate("async siteId => await inspectSite(siteId,true)", site_id)
             assert result["refreshState"]["status"] == "success", result
-            assert result["profile"]["uploaded"] == "1.156 TB"
+            assert result["profile"]["uploaded"] == ("939.67 GB" if theme == "n8-details" else "1.156 TB")
             assert result["profile"]["level"] == "User"
-            assert result["profile"]["seedingPoints"] == "1,683,454.6"
+            assert result["profile"]["seedingPoints"] == ("1,094,026.0" if theme == "n8-details" else "1,683,454.6")
+            if theme == "n8-details":
+                assert result["profile"]["downloaded"] == "33.00 GB"
+                assert result["profile"]["ratio"] == "28.476"
             assert result["signinState"]["status"] == before["signinState"]["status"]
             if site_id == "carpt.net":
                 assert result["profile"]["bonus"] == "1,916,018.7"
@@ -84,7 +101,7 @@ async def test_profile_refresh_with_slow_home_fetch_or_ambiguous_attendance(tmp_
                 assert ("GET", "/index.php", False) not in requests
             else:
                 assert before["signinState"]["status"] == "ambiguous"
-                assert result["profile"]["bonus"] == "1,916,018.7"
+                assert result["profile"]["bonus"] == ("1,405,701.0" if theme == "n8-details" else "1,916,018.7")
             assert existing.url == f"https://{site_id}/userdetails.php?id=42"
             assert all(path != "/attendance.php" for _, path, _ in requests)
         finally:

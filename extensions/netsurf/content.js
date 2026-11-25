@@ -1,6 +1,6 @@
 (() => {
   const version = chrome.runtime.getManifest().version;
-  const contentRevision = "2026-11-23-sunny-profile-v108";
+  const contentRevision = "2026-11-25-hxpt-profile-v110-3";
   const suppressAuto = globalThis.NetSurfReadOnlyInjection === true;
   delete globalThis.NetSurfReadOnlyInjection;
   if (globalThis.NetSurfContentStarted === contentRevision) return;
@@ -91,6 +91,49 @@
           await wait(200, controller.signal);
         }
         const profile = piggo.profile(document);
+        const diagnostic = diagnose(document, {url: location.href, status: 200}, inspection.status);
+        const rule = globalThis.NetSurfRules?.get(location.origin);
+        if (dataOnly && !skipDetails && rule?.ownAccountPattern) {
+          // Let the official lazy menu finish mounting its own profile link.
+          await wait(0, controller.signal);
+          let accountUrl = piggo.accountLink(document);
+          const linkBudget = Math.min(8000, Math.max(0, (timeoutMs - (Date.now() - startedAt) - 500) / 2));
+          const linkDeadline = Date.now() + linkBudget;
+          while (!accountUrl && !document.querySelector('.usermenu__drop') && Date.now() < linkDeadline) {
+            const trigger = document.querySelector('button.usermenu__trigger');
+            if (trigger?.getAttribute('aria-expanded') === 'false' && piggo.visible(trigger)) trigger.click();
+            await wait(100, controller.signal);
+            accountUrl = piggo.accountLink(document);
+          }
+          if (accountUrl && rule.ownAccountPattern.test(new URL(accountUrl).pathname)) {
+            const detailController = new AbortController();
+            const abort = () => detailController.abort();
+            controller.signal.addEventListener("abort", abort, {once: true});
+            if (controller.signal.aborted) abort();
+            const detailTimeout = setTimeout(abort, Math.min(3000, Math.max(1, timeoutMs - (Date.now() - startedAt) - 500)));
+            const detail = {label: "账号资料", path: new URL(accountUrl).pathname};
+            diagnostic.auxiliary = [detail];
+            try {
+              const response = await fetch(accountUrl, {credentials: "same-origin", cache: "no-store", redirect: "error", signal: detailController.signal});
+              detail.httpStatus = response.status;
+              if (response.ok && response.url === accountUrl) {
+                const accountDocument = new DOMParser().parseFromString(await response.text(), "text/html");
+                accountDocument.querySelectorAll("script, style").forEach(element => element.remove());
+                const titleStatus = piggo.classify({url: accountUrl, text: accountDocument.title});
+                detail.status = titleStatus === "unknown" ? piggo.inspect(accountDocument, accountUrl).status : titleStatus;
+                if (!["blocked", "debugging", "login_required", "manual_required"].includes(detail.status)) {
+                  const fields = piggo.profile(accountDocument, true);
+                  for (const [field, value] of Object.entries(fields)) if (value) profile[field] = value;
+                }
+              }
+            } catch (error) {
+              detail.error = error.name === "AbortError" ? "读取超时，保留首页字段" : "请求失败，保留首页字段";
+            } finally {
+              clearTimeout(detailTimeout);
+              controller.signal.removeEventListener("abort", abort);
+            }
+          }
+        }
         if (!dataOnly && globalThis.NetSurfRules?.get(location.origin)?.renderedHome && ["ready", "already_done", "pending", "error"].includes(inspection.status) && Object.values(profile).some(Boolean)) {
           // The official frontend can retain an old calendar and even show a
           // failure after the server has recorded today's attendance. Check its
@@ -117,7 +160,7 @@
         }
         const refreshed = dataOnly && Object.values(profile).some(Boolean) && !["blocked", "debugging", "login_required"].includes(inspection.status);
         const status = refreshed ? "refreshed" : inspection.status;
-        return {...piggo.result(status, location.href), ...(!refreshed && inspection.message ? {message: inspection.message} : {}), profile, diagnostic: diagnose(document, {url: location.href, status: 200}, status)};
+        return {...piggo.result(status, location.href), ...(!refreshed && inspection.message ? {message: inspection.message} : {}), profile, diagnostic: {...diagnostic, status}};
       }
       const navigationStatus = Number(globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.responseStatus);
       const currentUrl = new URL(location.href);
