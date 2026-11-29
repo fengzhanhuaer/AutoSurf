@@ -4,6 +4,7 @@ import shutil
 from urllib.parse import urlsplit
 
 import pytest
+from nexus_fixture import configure_nexus_fixture
 from playwright.async_api import async_playwright
 
 
@@ -46,6 +47,7 @@ async def test_haidan_native_button_requires_server_confirmation(tmp_path, outco
     source = Path(__file__).resolve().parents[1]
     extension = tmp_path / "extension"
     shutil.copytree(source, extension, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    configure_nexus_fixture(extension)
     manifest_path = extension / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["host_permissions"] = ["https://*/*"]
@@ -144,6 +146,7 @@ async def test_attendance_challenge_lifecycle(tmp_path, site_id, outcome):
     source = Path(__file__).resolve().parents[1]
     extension = tmp_path / "extension"
     shutil.copytree(source, extension, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    configure_nexus_fixture(extension)
     manifest_path = extension / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["host_permissions"] = ["https://*/*"]
@@ -202,6 +205,8 @@ async def test_attendance_challenge_lifecycle(tmp_path, site_id, outcome):
                     sites:Object.fromEntries(sites.catalog.map(site=>[site.id,{enabled:site.id===siteId,refreshOnly:readOnly&&site.id===siteId}]))});
                 await syncScripts(await readState());
             }""", {"siteId": site_id, "readOnly": outcome == "readonly"})
+            await worker.evaluate("async () => await actionQueue")
+            await worker.evaluate("async () => await chrome.storage.local.set({scheduleConfig:{timeout:15}})")
             user_page = context.pages[0]
             await user_page.evaluate("window.userMarker='keep'")
             result = await worker.evaluate("async id=>await batchSignIn(id)", site_id)

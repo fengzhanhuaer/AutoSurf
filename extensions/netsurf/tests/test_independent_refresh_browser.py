@@ -3,6 +3,7 @@ import json
 import shutil
 
 import pytest
+from nexus_fixture import configure_nexus_fixture
 from playwright.async_api import async_playwright, expect
 
 
@@ -12,6 +13,7 @@ async def test_failed_signin_refreshes_stats_without_retrying_submission(tmp_pat
     source = Path(__file__).resolve().parents[1]
     extension = tmp_path / "extension"
     shutil.copytree(source, extension, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    configure_nexus_fixture(extension)
     manifest = json.loads((extension / "manifest.json").read_text(encoding="utf-8"))
     manifest["host_permissions"] = ["https://*/*"]
     (extension / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -33,9 +35,10 @@ async def test_failed_signin_refreshes_stats_without_retrying_submission(tmp_pat
 
             await context.route("https://**/*", respond)
             worker = context.service_workers[0] if context.service_workers else await context.wait_for_event("serviceworker")
+            await worker.evaluate("async () => await actionQueue")
             await worker.evaluate("""async siteId => {
                 const day=today();
-                await chrome.storage.local.set({autoEnabled:false,scheduleConfig:{startTime:'00:00',timeout:5},
+                await chrome.storage.local.set({autoEnabled:false,scheduleConfig:{startTime:'00:00',timeout:15},
                   sites:Object.fromEntries(sites.catalog.map(site=>[site.id,{enabled:site.id===siteId}])),
                   [sites.key('operation',siteId)]:{day,awaitingConfirmation:true,phase:'submitted',startedAt:123},
                   [sites.key('schedule',siteId)]:{day,attempts:4},

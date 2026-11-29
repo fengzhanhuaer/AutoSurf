@@ -1,85 +1,52 @@
-# AutoSurf
+# NetSurf
 
-AutoSurf is a Windows-native browser automation service for PT sign-in and ordinary periodic site tasks. It starts an independent, visible Google Chrome window and keeps all browser login state in one persistent local profile.
+使用当前 Chrome 登录状态的浏览器插件，提供 PT 站点签到、账号数据刷新、NodeSeek / InvitesFun 每日任务，以及设置与 Cookie 备份还原。
 
-## Requirements
+仓库仅保留插件源码、测试、打包工具和 GitHub 发布流程。插件运行不需要 Python、后台服务、数据库或独立浏览器。
 
-- Windows 10 or Windows 11
-- Python 3.13 (`py.exe` launcher available)
-- Git for Windows
-- PowerShell 5.1 or later
+## 安装
 
-Docker is not used or supported.
+1. 从 [GitHub Releases](https://github.com/fengzhanhuaer/AutoSurf/releases) 下载 `netsurf-版本号.zip`。
+2. 解压到固定目录，找到包含 `manifest.json` 的 `netsurf` 文件夹。
+3. 在 Chrome 打开 `chrome://extensions/`，开启开发者模式，选择“加载已解压的扩展程序”，选中该文件夹。
+4. 点击工具栏中的 NetSurf，启用需要的站点并授权。网站账号使用当前浏览器的登录状态。
 
-## Install
+需要 Chrome 130 或更新版本。验证码、登录和站点维护等异常会显示具体原因；签到与刷新状态、统计和重试预算分别保存。
 
-Run PowerShell from a source checkout:
+## 更新
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
-```
+下载新版 ZIP，将 `netsurf` 文件夹内的文件覆盖到原扩展目录，然后在 `chrome://extensions/` 点击 NetSurf 的“重新加载”。保持原目录和已安装扩展，保留 Chrome 中已有的设置和记录。更新前可在插件设置中备份。
 
-The default installation directory is `C:\Tools\AutoSurf`. The installer creates:
+当前通过 GitHub 分发解压版；浏览器不会自动从 GitHub 安装更新。完整功能与站点说明见 [插件文档](extensions/netsurf/README.md)。
 
-- `C:\Tools\AutoSurf\program`: program checkout and Python environment
-- `C:\Tools\AutoSurf\data`: database, logs, backups, and screenshots
-- `C:\Tools\AutoSurf\runtime\chrome`: repository-pinned independent Chrome runtime
-- `C:\Tools\AutoSurf\browser\profiles`: persistent Chrome profile and website logins
-- `C:\Tools\AutoSurf\.env`: local service configuration
+## 开发和测试
 
-It creates a desktop shortcut and attempts to create a per-user Task Scheduler entry. When permitted, AutoSurf starts after Windows login and restarts up to five times after an unexpected exit. If Windows rejects task registration, the installer keeps a Startup shortcut as a login-only fallback. The service listens only at [http://127.0.0.1:18980/](http://127.0.0.1:18980/).
+插件源码位于 `extensions/netsurf/`，无需前端构建。保留此目录结构，已有本地加载路径可继续使用。
 
-To choose the initial management password:
+测试环境：Python 3.13、Node.js 22。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Password "replace-with-a-strong-password"
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+node --test extensions/netsurf/tests/*.test.cjs
+python -m pytest -q
 ```
 
-The default management username is `adminforautosurf`. When no password is supplied, the installer generates one, prints it, and records it in `C:\Tools\AutoSurf\data\install.log`. A password supplied explicitly on the command line is not written to this log.
+浏览器回归使用独立测试配置及模拟站点，不需要真实账号。验证码模型及其许可证位于 `extensions/netsurf/vendor/ocr/`，插件本地推理所需文件必须保留。
 
-## Browser
-
-Open **浏览器控制** and choose **打开浏览器**. AutoSurf launches or restores a separate Windows Chrome window; the management webpage does not embed or relay its picture.
-
-The browser executable is an official, version-pinned Chrome for Testing build installed under `C:\Tools\AutoSurf\runtime\chrome`. It is separate from the system browser and does not auto-update. Browser sign-in state is stored under `C:\Tools\AutoSurf\browser\profiles` and is reused by all automated tasks. It uses the normal Windows graphics driver, extensions, audio, and network environment.
-
-## PT sign-in
-
-Open **PT 站点 > 站点签到**. Tasks start at 09:00 Asia/Taipei with the configured random delay and retry policy. At execution time AutoSurf connects to the persistent Chrome window and uses its current cookies and Web Storage.
-
-M-Team has no daily sign-in action and is handled as a profile-refresh-only site. Sites without a sign-in entry can still refresh profile and statistical data when their adapter supports it.
-
-## Periodic tasks
-
-Open **周期签到** for ordinary sites. Built-in candidates are independent of PT candidates. Each task has its own interval, timeout, random delay, retry interval, and retry count. The execution-history tab records pending, running, retrying, completed, blocked, and failed runs.
-
-## Backup
-
-**系统设置 > 站点设置** provides task backup and restore. The backup ZIP contains task configuration only. Back up `C:\Tools\AutoSurf\browser` separately when browser login state must also be protected.
-
-## Upgrade
-
-**系统设置 > 系统升级** updates the program checkout and its repository-pinned Python dependencies only after the user starts an upgrade. If that release pins a different browser build, the Windows supervisor also replaces the independent browser runtime with that exact version. It does not follow the latest Chrome release automatically, and Windows is never updated by AutoSurf.
-
-The command-line upgrade remains available:
+## 打包和发布
 
 ```powershell
-C:\Tools\AutoSurf\program\.venv\Scripts\python.exe -m autosurf.main upgrade --repository C:\Tools\AutoSurf\program
+python scripts/package-netsurf.py --output dist
 ```
 
-## Stop and start
+输出运行文件白名单组成的 `dist/netsurf-版本号.zip` 和 `SHA256SUMS.txt`。发布包不包含测试、开发脚本、诊断页面、Cookie、本机配置或旧服务代码。
+
+修改插件后同步 `manifest.json` 的版本、内容脚本修订号及文档，测试通过后提交。推送与 manifest 版本相同的标签会触发 GitHub Actions 测试、打包及 Release 发布，例如：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File C:\Tools\AutoSurf\program\scripts\stop.ps1
-powershell -ExecutionPolicy Bypass -File C:\Tools\AutoSurf\program\scripts\run.ps1
+git tag netsurf-v0.4.111
+git push origin netsurf-v0.4.111
 ```
 
-## Development
-
-```powershell
-py -3.13 -m venv .venv
-.venv\Scripts\python.exe -m pip install -e .[dev]
-.venv\Scripts\python.exe -m pytest
-```
-
-Development configuration must bind `AUTOSURF_HOST=127.0.0.1`. The browser window and automation worker share the same persistent Chrome process but use separate pages for task execution.
+标签版本与插件版本不一致会停止发布。推送 main 和拉取请求也运行完整插件测试并生成打包产物。

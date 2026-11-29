@@ -159,6 +159,18 @@ test("HDArea recognizes completed text only in its current welcome row", () => {
   assert.equal(piggo.create("https://example.test").inspect(snapshot, "https://example.test/index.php").status, "unknown");
 });
 
+test("HDArea's client configuration announcement is not a challenge and genuine challenges still block", () => {
+  const adapter = piggo.create("https://hdarea.club");
+  const notice = "如果您确系正常做种，怀疑因客户端异常配置或网络故障产生误判，请前往本站官方申诉通道。";
+  assert.equal(adapter.classify({url:"https://hdarea.club/index.php",text:notice}),"unknown");
+  for (const challenge of ["客户端异常", "雷池 WAF", "人机验证", "Cloudflare Ray ID: fixture"]) {
+    assert.equal(adapter.classify({url:"https://hdarea.club/index.php",text:notice + challenge}),"blocked");
+  }
+  assert.equal(adapter.classify({url:"https://hdarea.club/index.php",text:notice,password:true}),"login_required");
+  assert.equal(adapter.classify({url:"https://hdarea.club/index.php",text:notice,captcha:true}),"manual_required");
+  assert.equal(piggo.create("https://ourbits.club").classify({url:"https://ourbits.club/index.php",text:notice}),"blocked");
+});
+
 test("PigGo recognizes its non-link reward and makeup-card text", () => {
   const snapshot = documentFixture("");
   let rowText = "欢迎回来 tester 魔力值 [使用]: 100 [签到已得10, 补签卡: 25]";

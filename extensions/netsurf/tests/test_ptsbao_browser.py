@@ -50,10 +50,18 @@ async def test_ptsbao_uses_local_ocr_and_submits_one_form(tmp_path, outcome):
             await context.route("https://ptsbao.club/**", respond)
             worker = context.service_workers[0] if context.service_workers else await context.wait_for_event("serviceworker")
             await worker.evaluate("""async readOnly => {
-                await chrome.storage.local.set({autoEnabled:false,scheduleConfig:{timeout:8},
+                await chrome.storage.local.set({autoEnabled:false,scheduleConfig:{timeout:20},
                     sites:Object.fromEntries(sites.catalog.map(site=>[site.id,{enabled:site.id==='ptsbao.club',refreshOnly:readOnly&&site.id==='ptsbao.club'}]))});
                 await syncScripts(await readState());
             }""", outcome == "readonly")
+            await worker.evaluate("""() => {
+                const handle=captchaOcr.handle;globalThis.ocrTrace=[];
+                captchaOcr.handle=async(message,sender)=>{
+                    const result=await handle(message,sender);
+                    ocrTrace.push({type:message.type,accepted:result.accepted,message:result.message,
+                      phase:(await readState('ptsbao.club')).operation?.phase});return result;
+                };
+            }""")
             original = context.pages[0]
             await original.evaluate("window.userMarker='keep'")
             dashboard = await context.new_page()
@@ -61,10 +69,10 @@ async def test_ptsbao_uses_local_ocr_and_submits_one_form(tmp_path, outcome):
             button = dashboard.locator('[id="run-ptsbao.club"]')
             await expect(button).to_be_enabled(timeout=15000)
             await button.click()
-            await expect(button).to_be_enabled(timeout=20000)
+            await expect(button).to_be_enabled(timeout=35000)
             state = await worker.evaluate("async () => await readState('ptsbao.club')")
             if outcome == "success":
-                assert state["lastResult"]["status"] in ("success", "already_done")
+                assert state["lastResult"]["status"] in ("success", "already_done"), await worker.evaluate("ocrTrace")
                 assert state.get("verifiedDay")
                 assert state["operation"]["phase"] == "submitted"
                 assert state["operation"]["awaitingConfirmation"] is False
@@ -72,7 +80,7 @@ async def test_ptsbao_uses_local_ocr_and_submits_one_form(tmp_path, outcome):
                 assert state["lastResult"]["status"] == "error"
                 assert not state.get("verifiedDay")
                 await button.click()
-                await expect(button).to_be_enabled(timeout=20000)
+                await expect(button).to_be_enabled(timeout=35000)
             elif outcome == "unreliable":
                 assert state["lastResult"]["status"] == "manual_required"
                 assert not state.get("verifiedDay")

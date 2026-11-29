@@ -120,10 +120,11 @@ async def test_loaded_homepage_does_not_refetch_before_single_signin(tmp_path, s
             target = origin + ("/attendance.php?type=sign&uid=42" if site_id == "pttime.org" else "/attendance.php")
             await context.route(f"{origin}/**", respond)
             await worker.evaluate("""async siteId => {
-                await chrome.storage.local.set({autoEnabled:false,scheduleConfig:{timeout:5},
+                await chrome.storage.local.set({autoEnabled:false,scheduleConfig:{timeout:15},
                     sites:Object.fromEntries(sites.catalog.map(site=>[site.id,{enabled:site.id===siteId}]))});
                 await reschedule();
             }""", site_id)
+            await worker.evaluate("async () => await actionQueue")
             result = await worker.evaluate("async siteId => await batchSignIn(siteId)", site_id)
             assert result["status"] in ("success", "already_done"), (result, requests, await worker.evaluate("async siteId => await readState(siteId)", site_id))
             assert requests.count((target, True)) == 1

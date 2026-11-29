@@ -48,6 +48,7 @@ async def test_failed_sites_stop_with_precise_reason_and_preserve_profile(tmp_pa
                     [sites.key('lastResult',siteId)]:{status:'error',profile:{level:'KEEP',bonus:'555'},profileTime:'2026-10-20T00:00:00Z'}});
                 await reschedule();
             }""", site_id)
+            await worker.evaluate("async () => await actionQueue")
             result = await worker.evaluate("""async ({siteId,mode}) => mode==='run' ? await batchSignIn(siteId) : await refreshSite(siteId)""", {"siteId": site_id, "mode": mode})
             assert result["status"] == ("manual_required" if site_id == "52pt.site" else "error")
             assert ("限制脚本" if site_id == "52pt.site" else "HTTP 502" if site_id == "pt.btschool.club" else "维护") in result["message"]

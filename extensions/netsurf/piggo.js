@@ -35,7 +35,8 @@
   function classify({url, text = "", password = false, captcha = false}) {
     if (!isPiggo(url)) return "unknown";
     if (/当前环境正在被调试|當前環境正在被調試/.test(text)) return "debugging";
-    if (/雷池\s*WAF|sl-challenge|客户端异常|验证您是真人|人机验证|人機驗證|安全验证中|just a moment|cloudflare ray id/i.test(text)) return "blocked";
+    const securityText = rule?.informationalSecurityText ? text.replace(rule.informationalSecurityText, "") : text;
+    if (/雷池\s*WAF|sl-challenge|客户端异常|验证您是真人|人机验证|人機驗證|安全验证中|just a moment|cloudflare ray id/i.test(securityText)) return "blocked";
     if (password || rule?.browserLogin && new URL(url).pathname === "/locked" || /\/(?:login|takelogin)\.php$/i.test(new URL(url).pathname) || /请(?:先|重新)?登录|登录状态已失效|not logged in/i.test(text)) return "login_required";
     if (/已断签\s*\d+\s*天|请选择补签|放弃补签重新开始签到/.test(text)) return "manual_required";
     if (rule?.attendanceUrl && new URL(url).href === new URL(rule.attendanceUrl, origin).href || new URL(url).pathname === new URL(signinPath, origin).pathname && new URL(url).pathname !== "/") {

@@ -160,6 +160,9 @@
     },
     "hdarea.club": {
       inlineAttendance: true,
+      informationalSecurityText: /怀疑因客户端异常配置或网络故障产生误判/g,
+      accountSelector: 'td.bottom12 > span.medium > span.nowrap > a[href]',
+      transferLabel: /^传输$/,
       profileRow: /^\s*欢迎回来/,
       attendanceDoneText: /\[\s*已签到\s*\]/
     },

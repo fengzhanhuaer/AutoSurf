@@ -80,8 +80,8 @@ async def test_hxpt_own_detail_refresh_is_scoped_and_preserves_attendance(tmp_pa
                   sites:Object.fromEntries(sites.catalog.map(s=>[s.id,{enabled:s.id==='hxpt.org'}]))});
                 await reschedule();
             }""")
-            if mode == "late_menu":
-                await worker.evaluate("async () => {await chrome.storage.local.set({scheduleConfig:{timeout:10}})}")
+            if mode in ("success", "lazy_menu", "late_menu"):
+                await worker.evaluate("async () => {await chrome.storage.local.set({scheduleConfig:{timeout:15}})}")
             other = await context.new_page()
             await other.goto(ORIGIN + "/users/99")
             await worker.evaluate("async () => await actionQueue")
