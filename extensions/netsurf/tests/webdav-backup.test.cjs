@@ -40,7 +40,7 @@ function harness() {
     if (responseCode === 201) files.set(path, now);
     return new Response(responseBody, {status: responseCode});
   }};
-  const start = () => webdav.create(features, vault, options);
+  const start = sendNative => webdav.create(features, vault, {...options, sendNative});
   return {start, saved, alarms, uploads, files, removals, at: timestamp => { now = timestamp; }, deny: () => { permitted = false; }, respond: (status, body = null) => { responseCode = status; responseBody = body; }, denyList: () => { listCode = 403; }};
 }
 
@@ -152,4 +152,35 @@ test("WebDAV reports a server cross-site write rejection without retrying or rot
   assert.doesNotMatch(result.lastResult.message, /fixture-detail/);
   assert.equal(h.uploads.length, 1);
   assert.deepEqual(h.removals, []);
+});
+
+test("the installed desktop client writes the configured backup with its normal conditions", async () => {
+  const h = harness();
+  const messages = [];
+  const worker = h.start(async data => { messages.push(data); return {status: 201}; });
+  await worker.dispatch({action: "save", config: settings});
+  const result = await worker.dispatch({action: "run"});
+  assert.equal(result.lastResult.status, "success");
+  assert.equal(h.uploads.length, 0);
+  assert.equal(messages.length, 1);
+  assert.deepEqual(messages[0], {
+    Directory: "https://dav.example.test:8443/backup/",
+    Filename: result.lastResult.filename,
+    Method: "PUT",
+    Username: "fixture-user",
+    Password: "fixture-password",
+    IfNoneMatch: "*",
+    Body: JSON.stringify({settings: {autoEnabled: true}, cookies: [{name: "test"}]}, null, 2)
+  });
+});
+
+test("direct uploads remain available without a desktop client, and an ambiguous client failure is not retried", async () => {
+  const h = harness();
+  const absent = h.start(async () => { throw new Error("Specified native messaging host not found."); });
+  await absent.dispatch({action: "save", config: settings});
+  assert.equal((await absent.dispatch({action: "run"})).lastResult.status, "success");
+  assert.equal(h.uploads.length, 1);
+  const uncertain = h.start(async () => { throw new Error("Native host has exited."); });
+  assert.equal((await uncertain.dispatch({action: "run"})).lastResult.status, "error");
+  assert.equal(h.uploads.length, 1);
 });

@@ -19,6 +19,7 @@ RUNTIME_FILES = (
     "vendor/ocr/ort-wasm-simd-threaded.mjs", "vendor/ocr/ort-wasm-simd-threaded.wasm",
     "vendor/ocr/ort.wasm.min.js",
     "webdav-backup.js", "webdav-dashboard.js",
+    "native/install-webdav-host.ps1", "native/WebDavHost.cs",
 )
 
 

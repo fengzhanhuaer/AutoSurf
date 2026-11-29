@@ -4,7 +4,10 @@ const piggo = globalThis.NetSurfPiggo;
 const sites = globalThis.NetSurfSites;
 const backup = globalThis.NetSurfBackup;
 const piggoCredentials = globalThis.NetSurfPiggoCredentials;
-const webdav = NetSurfWebdav.create(chrome, NetSurfCredentialStore.create("netsurf-webdav-config", "webdav"), {snapshot: completeBackup});
+const webdav = NetSurfWebdav.create(chrome, NetSurfCredentialStore.create("netsurf-webdav-config", "webdav"), {
+  snapshot: completeBackup,
+  sendNative: chrome.runtime.sendNativeMessage && (message => chrome.runtime.sendNativeMessage("com.netsurf.webdav", message))
+});
 const periodic = globalThis.NetSurfPeriodicBackground.create(chrome);
 const captchaOcr = globalThis.NetSurfCaptchaBackground.create(chrome, sites, readState);
 const contentRevision = "2026-11-29-piggo-credentials-v116";

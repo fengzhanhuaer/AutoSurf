@@ -16,6 +16,8 @@ HDCity 直接刷新本人 `/userdetails` 页，识别本人账号栏的 Material
 
 在「设置 → 常规 → WebDAV 备份」填写 WebDAV 目录，保存后可立即备份，或设置每日自动备份时间。已存在的父目录经过 WebDAV 验证后，NetSurf 可以创建缺失的一级备份目录。支持 HTTP/HTTPS 和 Basic 登录，WebDAV 配置及密码加密留在本机。自动计划使用本机时间，Chrome 恢复运行后可补执行一次。
 
+WebDAV 服务拒绝浏览器跨站写入时，Windows 上可使用 NetSurf 自带的本机 WebDAV 客户端。到 `chrome://extensions` 打开开发者模式并复制 NetSurf 的扩展 ID，在解压的插件目录运行 `powershell.exe -NoProfile -File .\native\install-webdav-host.ps1 -ExtensionId <扩展ID>`。Chrome 按需启动客户端，备份会沿用已保存的 WebDAV 地址、账号和保留数量。其他环境仍可使用允许浏览器写入的 WebDAV 入口。
+
 WebDAV 与本地备份默认包含 NetSurf 设置、当前 Chrome 配置中的 Cookie 和插件内保存的站点密码，文件可从「备份与还原」直接导入。备份 JSON 包含可读的登录信息，应放在私有目录。WebDAV 服务器登录密码留在当前浏览器配置内。已有自动备份计划升级后需重新保存设置，以授权完整备份。
 
 WebDAV 默认最多保留 10 份，可调整为 1–100 份。满额时按服务器的文件修改时间轮换最旧的 NetSurf 备份，调小上限后的下一次成功备份会清理超出的旧文件。轮换只作用于配置目录中由 NetSurf 命名的设置备份。
@@ -190,7 +192,7 @@ NodeSeek 按 `/board` 本人签到栏的“今日还未签到”和“鸡腿 x 5
 
 ## 登录与权限
 
-使用当前浏览器登录。必需权限为 `storage`、`alarms`、`scripting` 和 `https://piggo.me/*`。其他 PT 站点在启用时申请对应主机权限；`cookies` 与全部 HTTP/HTTPS 主机权限在备份/还原时申请。通用内容脚本仅注册到已启用且已授权的 PT 站点；备份的全站权限不会向所有普通网站注入签到脚本。不申请 debugger 或 tabs 权限，不读取其他 Chrome 配置的 Cookie。
+使用当前浏览器登录。必需权限为 `storage`、`alarms`、`scripting`、`offscreen`、`nativeMessaging` 和 `https://piggo.me/*`。本机客户端只接受已登记的 NetSurf 扩展来源。其他 PT 站点在启用时申请对应主机权限；`cookies` 与全部 HTTP/HTTPS 主机权限在备份/还原时申请。通用内容脚本仅注册到已启用且已授权的 PT 站点；备份的全站权限不会向所有普通网站注入签到脚本。不申请 debugger 或 tabs 权限，不读取其他 Chrome 配置的 Cookie。
 
 状态检查通过站点页面内的同源无缓存请求读取首页，提交前再次核对新状态。历史文字、昨日缓存不作为今日完成依据。当前页面的验证或登录提示优先，不用首页结果覆盖。单次操作保护按共用超时时间生效，执行状态按站点隔离，页面内也阻止重复点击。
 

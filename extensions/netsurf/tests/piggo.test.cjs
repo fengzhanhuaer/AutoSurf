@@ -47,7 +47,7 @@ test("NetSurf keeps automatic host access scoped and asks for all-cookie access 
   assert.equal(manifest.name, "NetSurf");
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.action.default_popup, undefined);
-  assert.deepEqual(manifest.permissions, ["storage", "alarms", "scripting", "offscreen"]);
+  assert.deepEqual(manifest.permissions, ["nativeMessaging", "storage", "alarms", "scripting", "offscreen"]);
   assert.deepEqual(manifest.optional_permissions, ["cookies"]);
   assert.deepEqual(manifest.optional_host_permissions, ["http://*/*", "https://*/*"]);
   assert.deepEqual(manifest.host_permissions, ["https://piggo.me/*"]);

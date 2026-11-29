@@ -1232,7 +1232,7 @@ test("transient pre-submit errors retry at the chosen interval and stop at the c
 
 test("WAF, login and unconfirmed submission never schedule another submission", async () => {
   for (const inspect of ["blocked", "debugging", "login_required", "manual_required", "unknown", "ready"]) {
-    const runtime = harness({tabs: [tab], inspect, initial: {autoEnabled: true, scheduleConfig: {timeout: 5}}});
+    const runtime = harness({tabs: [tab], inspect, initial: {autoEnabled: true, scheduleConfig: {startTime: "00:00", timeout: 5}}});
     await runtime.alarm("netsurf-daily");
     assert.equal(runtime.alarms.has("netsurf-retry"), false);
     if (inspect === "ready") {

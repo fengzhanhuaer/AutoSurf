@@ -138,7 +138,7 @@
     return [...owned.values()];
   }
 
-  function create(chrome, vault, {now = Date.now, fetcher = (...args) => root.fetch(...args), snapshot} = {}) {
+  function create(chrome, vault, {now = Date.now, fetcher = (...args) => root.fetch(...args), snapshot, sendNative} = {}) {
     let queue = Promise.resolve();
     function serialize(action) {
       const result = queue.then(action);
@@ -201,6 +201,35 @@
           throw new Error(signal.aborted ? "WebDAV 请求超时" : "无法连接 WebDAV，或服务器要求跳转，请检查目录地址");
         }
       }
+      let nativeAvailable = Boolean(sendNative);
+      async function write(filename, options) {
+        const url = filename ? new URL(filename, config.url).href : config.url;
+        if (!nativeAvailable) return request(url, options);
+        if (workDeadline.aborted) throw new Error("WebDAV 请求超时");
+        const headers = options.headers || {};
+        let reply;
+        try {
+          reply = await sendNative({
+            Directory: config.url, Method: options.method, Filename: filename,
+            Username: config.username, Password: config.password,
+            ...(headers["If-Match"] ? {IfMatch: headers["If-Match"]} : {}),
+            ...(headers["If-None-Match"] ? {IfNoneMatch: headers["If-None-Match"]} : {}),
+            ...(options.body ? {Body: options.body} : {})
+          });
+        } catch (error) {
+          if (!/specified native messaging host (?:not found|is forbidden)/i.test(error.message)) {
+            throw new Error("本机 WebDAV 客户端未确认写入结果");
+          }
+          nativeAvailable = false;
+          return request(url, options);
+        }
+        if (reply?.error === "timeout") throw new Error("本机 WebDAV 请求超时");
+        if (!Number.isInteger(reply?.status) || reply.status < 200 || reply.status > 599) throw new Error("本机 WebDAV 客户端请求失败");
+        if (reply.status >= 300 && reply.status < 400) throw new Error("WebDAV 服务器要求跳转，请检查目录地址");
+        return new Response(null, {status: reply.status, headers: {
+          "Content-Type": reply.contentType || "", "WWW-Authenticate": reply.authentication || ""
+        }});
+      }
       const list = async (url, depth) => {
         const response = await request(url, {method: "PROPFIND", headers: {Depth: depth, "Content-Type": "application/xml; charset=utf-8"}, body: directoryProperties});
         if (response.status === 401) throw new Error(authenticationFailure(response, config));
@@ -213,7 +242,7 @@
         const parentListing = await list(parent, "0");
         if (parentListing.status !== 207) throw new Error(`备份目录不存在（HTTP 404），且无法访问 WebDAV 父目录（HTTP ${parentListing.status}）`);
         listOwnedFiles(await readWebdavText(parentListing), parent);
-        const created = await request(config.url, {method: "MKCOL"});
+        const created = await write("", {method: "MKCOL"});
         if (created.status === 401) throw new Error(authenticationFailure(created, config));
         if (![201, 405].includes(created.status)) throw new Error(`无法创建 WebDAV 备份目录（HTTP ${created.status}）`);
         listing = await list(config.url, "1");
@@ -229,7 +258,7 @@
       const condition = rotate ? {"If-Match": ordered[0].match} : {"If-None-Match": "*"};
       const settings = await chrome.storage.local.get(snapshotKeys);
       const document = await snapshot(settings);
-      const response = await request(new URL(filename, config.url).href, {
+      const response = await write(filename, {
         method: "PUT", headers: {"Content-Type": "application/json; charset=utf-8", ...condition}, body: JSON.stringify(document, null, 2)
       });
       if (response.status === 401) throw new Error(authenticationFailure(response, config));
@@ -246,7 +275,7 @@
       const excess = rotate ? ordered.slice(1, files.length - maxFiles + 1) : [];
       for (const oldest of excess) {
         try {
-          const deleted = await request(new URL(oldest.filename, config.url).href, {method: "DELETE", headers: {"If-Match": oldest.match}});
+          const deleted = await write(oldest.filename, {method: "DELETE", headers: {"If-Match": oldest.match}});
           if (![200, 204, 404].includes(deleted.status)) throw new Error(`HTTP ${deleted.status}`);
           count -= 1;
         } catch (error) {
