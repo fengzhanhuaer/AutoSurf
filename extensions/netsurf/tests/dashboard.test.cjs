@@ -406,11 +406,11 @@ test("refresh-only rows keep a single refresh action", async () => {
   assert.deepEqual(actions.children.map(button => button.textContent), ["打开", "刷新"]);
 });
 
-test("a per-site diagnostic retry requests background inspection without signing in", async () => {
+test("the site diagnostic action explicitly requests attendance verification", async () => {
   const runtime = harness(async () => ({status: "ready", time: new Date().toISOString()}));
   await new Promise(resolve => setImmediate(resolve));
   await runtime.click("inspect-piggo");
-  assert.deepEqual(JSON.parse(JSON.stringify(runtime.requests.at(-1))), {type: "inspect", siteId: "piggo", background: true});
+  assert.deepEqual(JSON.parse(JSON.stringify(runtime.requests.at(-1))), {type: "inspect", siteId: "piggo", background: true, verifySignin: true});
 });
 
 test("PT navigation places resource search immediately after overview", () => {

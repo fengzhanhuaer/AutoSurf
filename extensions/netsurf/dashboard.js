@@ -272,10 +272,11 @@ function renderInspection() {
     const reason = [result?.message || "尚未检查", details ? `HTTP ${details.httpStatus} ${details.path}；${details.accountFound ? "已定位本人资料" : "未定位本人资料"}` : "", details?.entries?.length ? "入口：" + details.entries.map(entry => entry.label + " " + entry.path).join("；") : "", ...(details?.auxiliary || []).map(item => `${item.label} ${item.path}：${item.error || "HTTP " + item.httpStatus}`)].filter(Boolean).join("；");
     row.append(node("td", site.name), node("td", element("site-status" + (site.id === "piggo" ? "" : "-" + site.id)).textContent), node("td", reason));
     const action = node("td");
-    const inspect = node("button", "重新检查", "inspect-" + site.id);
+    const verifySignin = !refreshOnly(site);
+    const inspect = node("button", verifySignin ? "核验签到" : "刷新资料", "inspect-" + site.id);
     inspect.className = "secondary";
     inspect.disabled = busy || settingsBusy;
-    inspect.addEventListener("click", () => request("inspect", {siteId: site.id, background: true}));
+    inspect.addEventListener("click", () => request("inspect", {siteId: site.id, background: true, verifySignin}));
     action.append(inspect);
     row.append(action);
     element("inspection-body").append(row);
@@ -478,7 +479,7 @@ async function request(type, extra = {}, showProgress = true) {
       displayFeedback(latestResult);
     } else {
       display(result, siteId);
-      if (type === "inspect" && extra.background === true && result.refreshState) {
+      if (type === "inspect" && extra.background === true && !extra.verifySignin && result.refreshState) {
         latestResult = result.refreshState;
         displayFeedback(latestResult);
       }

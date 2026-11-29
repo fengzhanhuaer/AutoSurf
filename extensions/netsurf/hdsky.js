@@ -6,6 +6,16 @@
     } catch { return false; }
   }
 
+  async function readStatus(url, request, signal) {
+    if (!supported(url)) throw new Error("unsupported_hdsky_status_page");
+    const target = new URL("/showup.php", url).href;
+    const response = await request(target, {method: "POST", credentials: "same-origin", cache: "no-store", body: new URLSearchParams({action: "check"}), signal});
+    if (!response.ok || response.url !== target) throw new Error("invalid_hdsky_status_response");
+    const result = await response.json();
+    if (result?.success !== true || typeof result.sign !== "boolean") throw new Error("invalid_hdsky_status_result");
+    return result.sign;
+  }
+
   function controls(document, visible) {
     const unique = selector => {
       const elements = Array.from(document.querySelectorAll(selector)).filter(visible);
@@ -24,6 +34,8 @@
     if (entry && visible(entry) && /^(?:\[\s*)?(?:今日)?已[签簽]到(?:\s*\])?(?:\s*\(Show(?:ed)? Up\))?$/i.test(label)) return {status: "already_done", control: null};
     const messages = Array.from(document.querySelectorAll(".jconfirm-content, .layui-layer-content, #showupmessage, #showupresult, #showupdiv")).filter(visible);
     if (messages.some(element => /成功[,，\s]*已连续签到\d+天[,，\s]*魔力值加\d+/.test(element.textContent || ""))) return {status: "success", control: null};
+    if (messages.some(element => /^验证码错误\s*\(Wrong CAPTCHA\)$/.test((element.textContent || "").trim()))) return {status: "error", control: null, message: "HDSky 返回验证码错误，签到未成功；已停止自动重试"};
+    if (messages.some(element => /^失败[,，]\s*原因未知\s*\(Failed,\s*reason unknown\)$/.test((element.textContent || "").trim()))) return {status: "error", control: null, message: "HDSky 返回失败，原因未知；已停止自动重试"};
     const known = controls(document, visible);
     if (known) return {status: "ready", control: known.button};
     if (entry && visible(entry) && /^(?:\[\s*)?[签簽]到(?:\s*\])?(?:\s*\(Show Up\))?$/i.test(label)) return {status: "ready", control: entry};
@@ -81,7 +93,7 @@
     return {status: "pending", attempted: true};
   }
 
-  const api = {supported, controls, inspect, signin, submitImage};
+  const api = {supported, readStatus, controls, inspect, signin, submitImage};
   root.NetSurfHdsky = api;
   if (typeof module !== "undefined") module.exports = api;
 })(globalThis);

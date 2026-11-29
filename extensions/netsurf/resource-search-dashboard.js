@@ -53,14 +53,16 @@
       row.append(node("td", item.siteName), title, ...[item.size || "—", item.seeders ?? "—", item.leechers ?? "—", item.snatched ?? "—"].map(value => node("td", String(value))));
       el("resource-results").append(row);
     }
-    el("resource-result-count").textContent = filter ? `${visible.length} / ${items.length} 条` : `${items.length} 条`;
+    el("resource-result-count").textContent = filter ? `显示 ${visible.length} / 共 ${items.length} 条` : `共 ${items.length} 条`;
     el("resource-empty").hidden = visible.length > 0;
-    el("resource-empty").textContent = controller ? "正在搜索…" : items.length ? "没有符合筛选条件的资源" : records.size ? "未取得资源，请查看逐站结果" : "尚未搜索";
+    const allEmpty = planned.length > 0 && records.size === planned.length && [...records.values()].every(record => record.status === "success" && record.items.length === 0);
+    el("resource-empty").textContent = controller ? "正在搜索，结果将陆续显示…" : items.length ? "没有符合筛选条件的资源" : allEmpty ? "没有找到匹配资源，请尝试其他关键词" : records.size ? "未取得资源，请展开各站搜索进度查看原因" : "输入关键词并搜索，结果会显示在这里";
     el("resource-site-statuses").replaceChildren();
     for (const site of planned) {
       const record = records.get(site.id); const line = node("div"); line.className = "search-site-result";
-      const badge = node("span", record?.status === "success" ? "完成" : record?.status === "error" ? "失败" : record?.status === "cancelled" ? "已停止" : record?.status === "running" ? "搜索中" : controller ? "排队中" : "未执行");
-      badge.className = "status-badge"; badge.dataset.tone = record?.status === "success" ? "success" : record?.status === "error" ? "warning" : "neutral";
+      const empty = record?.status === "success" && !record.items.length;
+      const badge = node("span", record?.status === "success" ? empty ? "无结果" : "完成" : record?.status === "error" ? "失败" : record?.status === "cancelled" ? "已停止" : record?.status === "running" ? "搜索中" : controller ? "排队中" : "未执行");
+      badge.className = "status-badge"; badge.dataset.tone = record?.status === "success" && !empty ? "success" : record?.status === "error" ? "warning" : "neutral";
       const link = node("a", "站内搜索"); link.href = search.searchURL(site, lastKeyword); link.target = "_blank"; link.rel = "noopener noreferrer";
       line.append(node("strong", site.name), badge, node("span", record?.message || ""), link); el("resource-site-statuses").append(line);
     }

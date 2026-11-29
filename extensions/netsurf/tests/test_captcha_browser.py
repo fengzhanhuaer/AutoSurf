@@ -74,7 +74,7 @@ async def test_hdsky_rejects_stale_image_or_permit(tmp_path, change):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("outcome", ["success", "unconfirmed", "unreliable", "readonly"])
+@pytest.mark.parametrize("outcome", ["success", "unconfirmed", "unreliable", "readonly", "api_success", "api_already_done", "api_unavailable", "api_redirect", "api_invalid", "api_rejected", "api_stale_done", "api_stale_unavailable"])
 async def test_hdsky_local_ocr_signin(tmp_path, outcome):
     source = Path(__file__).resolve().parents[1]
     extension = tmp_path / "extension"
@@ -84,6 +84,8 @@ async def test_hdsky_local_ocr_signin(tmp_path, outcome):
     manifest["host_permissions"] = ["https://*/*"]
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     submissions = []
+    signed = outcome == "api_already_done"
+    checks = []
     errors = []
     async with async_playwright() as playwright:
         context = await playwright.chromium.launch_persistent_context(
@@ -92,20 +94,36 @@ async def test_hdsky_local_ocr_signin(tmp_path, outcome):
         )
         try:
             async def route_page(route):
+                nonlocal signed
                 from urllib.parse import urlsplit
 
                 target = urlsplit(route.request.url)
-                if target.path == "/image.php":
+                if target.path == "/showup.php":
+                    assert route.request.method == "POST"
+                    assert route.request.post_data == "action=check"
+                    checks.append(route.request.post_data)
+                    if outcome in ["api_unavailable", "api_stale_unavailable"]:
+                        await route.fulfill(status=503, body="unavailable")
+                    elif outcome == "api_redirect":
+                        await route.fulfill(status=302, headers={"Location": "/login.php"})
+                    else:
+                        await route.fulfill(json={"success": True, "sign": "false" if outcome == "api_invalid" else signed})
+                elif target.path == "/image.php":
                     await route.fulfill(content_type="image/png", body=sample(outcome == "unreliable"))
                 elif target.path == "/fixture-submit":
                     submissions.append(route.request.post_data)
+                    signed = outcome in ["success", "api_success"]
                     await route.fulfill(json={"ok": True})
                 else:
                     completed = "document.getElementById('showup').textContent='已签到(Showed Up)';document.getElementById('popup').hidden=true;" if outcome == "success" else ""
+                    submit = f"fetch('/fixture-submit',{{method:'POST',body:document.getElementById('imagestring').value}}).then(()=>{{{completed}}})"
+                    if outcome in ["api_success", "api_rejected"]:
+                        after = "document.body.insertAdjacentHTML('beforeend', '<div class=\"layui-layer-content\">验证码错误(Wrong CAPTCHA)</div>');" if outcome == "api_rejected" else ""
+                        submit = f"const answer=document.getElementById('imagestring').value;document.getElementById('popup').remove();fetch('/fixture-submit',{{method:'POST',body:answer}}).then(()=>{{{after}}});"
                     body = f'''<meta charset="utf-8"><div id="info_block"><a href="/userdetails.php?id=42">fixture</a>魔力值: 123 上传量: 1 TB 下载量: 1 GB</div>
                     <a href="#" id="showup" onclick="document.getElementById('popup').hidden=false;return false">签到(Show Up)</a>
                     <div id="popup" hidden><img id="showupimg" alt="CAPTCHA" src="/image.php"><input id="imagestring" name="imagestring">
-                    <button id="showupbutton" onclick="fetch('/fixture-submit',{{method:'POST',body:document.getElementById('imagestring').value}}).then(()=>{{{completed}}})">Let's Go</button></div>'''
+                    <input id="showupbutton" type="button" value="Let's Go" onclick="{submit.replace(chr(34), '&quot;')}"></div>'''
                     await route.fulfill(content_type="text/html; charset=utf-8", body=body)
 
             await context.route("https://**/*", route_page)
@@ -116,6 +134,8 @@ async def test_hdsky_local_ocr_signin(tmp_path, outcome):
             }""", outcome == "readonly")
             site_page = await context.new_page()
             await site_page.goto("https://hdsky.me/")
+            if outcome in ["api_stale_done", "api_stale_unavailable"]:
+                await site_page.evaluate("document.getElementById('showup').textContent='已签到(Showed Up)'")
             await site_page.evaluate("window.userMarker = 'keep'")
             dashboard = await context.new_page()
             dashboard.on("pageerror", lambda error: errors.append(str(error)))
@@ -125,9 +145,26 @@ async def test_hdsky_local_ocr_signin(tmp_path, outcome):
             await button.click()
             await expect(button).to_be_enabled(timeout=20000)
             state = await worker.evaluate("async () => await readState('hdsky.me')")
-            if outcome == "success":
+            if outcome in ["success", "api_success", "api_already_done"]:
                 assert state["lastResult"]["status"] in ["success", "already_done"]
                 assert state.get("verifiedDay")
+                if outcome != "success":
+                    assert "状态接口" in state["lastResult"]["message"]
+                    assert checks
+                    status_check = next(item for item in state["lastResult"]["diagnostic"]["auxiliary"] if item["path"] == "/showup.php")
+                    assert status_check["httpStatus"] == 200
+                    assert status_check["checkedIn"] is True
+            elif outcome == "api_stale_done":
+                assert state["lastResult"]["status"] == "unknown", json.dumps({"lastResult": state["lastResult"], "operation": state.get("operation"), "verifiedDay": state.get("verifiedDay"), "checks": len(checks)}, ensure_ascii=False)
+                assert not state.get("verifiedDay")
+                assert checks
+            elif outcome in ["api_unavailable", "api_redirect", "api_invalid", "api_rejected", "api_stale_unavailable"]:
+                assert state["lastResult"]["status"] == "error"
+                assert not state.get("verifiedDay")
+                if outcome == "api_rejected":
+                    assert "验证码错误" in state["lastResult"]["message"]
+                else:
+                    assert "HDSky 签到状态" in state["lastResult"]["message"]
             elif outcome == "unconfirmed":
                 assert state["lastResult"]["status"] == "error"
                 assert not state.get("verifiedDay")
@@ -139,7 +176,7 @@ async def test_hdsky_local_ocr_signin(tmp_path, outcome):
             else:
                 assert state["lastResult"]["status"] == "refreshed"
                 assert not await site_page.locator("#popup").is_visible()
-            assert submissions == (["ABC123"] if outcome in ["success", "unconfirmed"] else [])
+            assert submissions == (["ABC123"] if outcome in ["success", "unconfirmed", "api_success", "api_rejected"] else [])
             assert "ABC123" not in json.dumps(await worker.evaluate("async () => await chrome.storage.local.get(null)"))
             assert await site_page.evaluate("window.userMarker") == "keep"
             assert not site_page.is_closed()

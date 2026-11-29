@@ -25,6 +25,23 @@ test("numeric normalization uses binary sizes and preserves missing peer counts"
   assert.equal(search.quantity("—"), null);
 });
 
+test("JPopSuki requests its documented AJAX endpoint while keeping the visible search page", () => {
+  const site = sites.get("jpopsuki.eu");
+  const query = "音乐 & Live";
+  const request = new URL(search.requestURL(site, query));
+  assert.equal(request.pathname, "/ajax.php");
+  assert.deepEqual(Object.fromEntries(request.searchParams), {section: "torrents", action: "advanced", disablegrouping: "1", torrentname: query});
+  assert.equal(new URL(search.searchURL(site, query)).pathname, "/torrents.php");
+  assert.equal(new URL(search.searchURL(sites.get("1ptba.com"), "tt1234567")).searchParams.get("search_area"), "4");
+});
+
+test("Gazelle detail URLs distinguish torrents from download actions", () => {
+  const site = sites.get("jpopsuki.eu");
+  assert.equal(search.detailURL(site, "/torrents.php?torrentid=45&passkey=private"), site.origin + "/torrents.php?torrentid=45");
+  assert.equal(search.detailURL(site, "/torrents.php?id=23&torrentid=45"), site.origin + "/torrents.php?id=23&torrentid=45");
+  for (const value of ["/torrents.php?action=download&id=45", "/torrents.php?torrentid=bad", "https://other.test/torrents.php?torrentid=45"]) assert.equal(search.detailURL(site, value), null);
+});
+
 test("permission failures remain per site and never issue requests", async () => {
   const records = [];
   await search.run([sites.get("hdarea.club"), sites.get("audiences.me")], "test", {permitted: async () => false, fetcher: () => { assert.fail("request without permission"); }, onUpdate: (site, record) => records.push([site.id, record])});

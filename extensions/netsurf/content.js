@@ -1,6 +1,6 @@
 (() => {
   const version = chrome.runtime.getManifest().version;
-  const contentRevision = "2026-11-29-piggo-credentials-v116";
+  const contentRevision = "2026-11-29-captcha-status-v128";
   const suppressAuto = globalThis.NetSurfReadOnlyInjection === true;
   delete globalThis.NetSurfReadOnlyInjection;
   if (globalThis.NetSurfContentStarted === contentRevision) return;
@@ -69,6 +69,7 @@
     const startedAt = Date.now();
     let phase = "首页";
     let requestPath = site?.homePath || "/index.php";
+    let diagnostic;
     try {
       if (piggo.profileApi) {
         phase = "账号接口";
@@ -178,7 +179,7 @@
       snapshot.querySelectorAll("script, style").forEach(element => element.remove());
       const inspection = piggo.inspect(snapshot, response.url);
       const {status} = inspection;
-      const diagnostic = diagnose(snapshot, response, status);
+      diagnostic = diagnose(snapshot, response, status);
       if (!["unknown", "ready", "already_done", "success", "profile_only"].includes(status) && !(dataOnly && ["manual_required", "ambiguous"].includes(status))) return {...piggo.result(status, response.url), ...(inspection.message ? {message: inspection.message} : {}), diagnostic};
       if (response.status === 468 || response.status === 403) return {...piggo.result("blocked", response.url), diagnostic};
       if (response.status === 401) return {...piggo.result("login_required", response.url), diagnostic};
@@ -239,6 +240,39 @@
         const refreshed = Object.values(profile).some(Boolean);
         return {...piggo.result(refreshed ? "refreshed" : "unknown", response.url), profile, diagnostic, ...(!refreshed ? {message: "页面可访问，但未读取到当前账号数据"} : {})};
       }
+      if (site?.id === "hdsky.me") {
+        phase = "HDSky 签到状态";
+        requestPath = "/showup.php";
+        diagnostic.auxiliary ||= [];
+        const check = {label: phase, path: requestPath};
+        diagnostic.auxiliary.push(check);
+        const signed = await globalThis.NetSurfHdsky.readStatus(response.url, async (url, options) => {
+          const result = await fetch(url, options);
+          check.httpStatus = result.status;
+          return result;
+        }, controller.signal);
+        check.checkedIn = signed;
+        if (signed) return {...piggo.result("already_done", response.url), message: "HDSky 状态接口已确认当前账号今日签到完成", profile, diagnostic: {...diagnostic, status: "already_done"}};
+        const liveStatus = globalThis.NetSurfHdsky.inspect(document, location.href, piggo.visible)?.status;
+        if ([status, liveStatus].some(value => ["already_done", "success"].includes(value))) return {...piggo.result("unknown", response.url), message: "HDSky 状态接口尚未确认今日签到完成，已停止提交", profile, diagnostic: {...diagnostic, status: "unknown"}};
+      }
+      if (site?.id === "open.cd" && accountUrl && !["already_done", "success"].includes(status)) {
+        phase = "OpenCD 签到日志";
+        requestPath = "/plugin_sign-in.php";
+        const day = globalThis.NetSurfSites.day();
+        diagnostic.auxiliary ||= [];
+        const check = {label: phase, path: requestPath};
+        diagnostic.auxiliary.push(check);
+        const signed = await globalThis.NetSurfOpenCd.readStatus(response.url, accountUrl, async () => {
+          const result = await chrome.runtime.sendMessage({type: "opencd-read-log", timeoutMs: Math.max(1, timeoutMs - (Date.now() - startedAt))});
+          if (!result || result.accepted === false) throw new Error("native_opencd_log_denied");
+          check.httpStatus = result.status;
+          return {ok: result.ok, url: result.url, json: async () => result.data};
+        }, controller.signal);
+        check.checkedIn = signed;
+        if (globalThis.NetSurfSites.day() !== day) throw new Error("opencd_day_changed");
+        if (signed) return {...piggo.result("already_done", response.url), message: "OpenCD 签到日志已确认当前账号今日完成", profile, diagnostic: {...diagnostic, status: "already_done"}};
+      }
       const protectAttendance = globalThis.NetSurfRules?.get(location.origin)?.protectAttendanceForm && skipDetails && (await chrome.storage.local.get(`operation:${site.id}`))[`operation:${site.id}`]?.awaitingConfirmation === true;
       if (piggo.statusPath && !protectAttendance) {
         phase = "签到状态";
@@ -256,7 +290,13 @@
       }
       return {...piggo.result(status, response.url), profile, diagnostic};
     } catch (error) {
-      return {...piggo.result("error", location.href), message: error.name === "AbortError" ? `${phase}请求超时` : `${phase}请求失败，请检查站点网络或访问权限`, diagnostic: {phase, path: requestPath.split(/[?#]/)[0], elapsedMs: Date.now() - startedAt, error: error.name === "AbortError" ? "timeout" : "request_failed"}};
+      const failures = {
+        opencd_log_csrf_rejected: "OpenCD 签到日志请求被原站来源校验拒绝",
+        invalid_opencd_log_response: "OpenCD 签到日志接口返回异常状态或重定向",
+        invalid_opencd_log_json: "OpenCD 签到日志接口未返回有效 JSON",
+        invalid_opencd_log_result: "OpenCD 签到日志接口数据结构异常"
+      };
+      return {...piggo.result("error", location.href), message: error.name === "AbortError" ? `${phase}请求超时` : failures[error.message] || `${phase}请求失败，请检查站点网络或访问权限`, diagnostic: {...diagnostic, phase, path: requestPath.split(/[?#]/)[0], elapsedMs: Date.now() - startedAt, error: error.name === "AbortError" ? "timeout" : failures[error.message] ? error.message : "request_failed"}};
     } finally {
       clearTimeout(timeout);
     }

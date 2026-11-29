@@ -257,6 +257,18 @@ test("HXPT read-only refresh recovers today's pending result on its loaded home"
   assert.equal(runtime.actions.some(action => ["signin", "create", "update", "remove"].includes(action[0])), false);
 });
 
+test("HDSky official status cannot be overwritten by stale success DOM", async () => {
+  const hdskyTab = {...tab, url: "https://hdsky.me/index.php"};
+  for (const status of ["ready", "unknown", "error", "already_done"]) {
+    const runtime = harness({tabs: [hdskyTab], initial: {sites: {"hdsky.me": {enabled: true, refreshOnly: false}}},
+      inspect: (id, message) => message.fresh ? {status, message: "official status", path: "/index.php"} : {status: "already_done", message: "old DOM", path: "/index.php"}});
+    const result = await runtime.evaluate("freshPage({id:12,url:'https://hdsky.me/index.php'},1)");
+    assert.equal(result.status, status);
+    assert.equal(result.message, "official status");
+    assert.equal(runtime.actions.some(action => action[0] === "signin"), false);
+  }
+});
+
 test("current attendance completion survives an inconclusive homepage refresh", async () => {
   for (const status of ["success", "already_done"]) {
     for (const refreshedStatus of ["ready", "unknown"]) {
@@ -1243,6 +1255,41 @@ test("WAF, login and unconfirmed submission never schedule another submission", 
       assert.equal(runtime.alarms.has("netsurf-verify"), false);
     }
   }
+});
+
+test("explicit attendance verification can recover a failed submission without signing in again", async () => {
+  const siteId = "pterclub.net";
+  const day = require("../sites.js").day();
+  const runtime = harness({
+    tabs: [{...tab, url: "https://pterclub.net/index.php"}],
+    inspect: "already_done",
+    initial: {autoEnabled: false, sites: {[siteId]: {enabled: true}},
+      ["operation:" + siteId]: {day, phase: "submitted", awaitingConfirmation: true},
+      ["lastResult:" + siteId]: {status: "error", confirmationFailed: true}}
+  });
+  const refreshed = await runtime.send({type: "inspect", siteId, background: true});
+  assert.equal(refreshed.signinState.status, "error");
+  const checked = await runtime.send({type: "inspect", siteId, background: true, verifySignin: true});
+  assert.equal(checked.signinState.status, "already_done");
+  assert.equal(runtime.state["verifiedDay:" + siteId], day);
+  assert.equal(runtime.state["operation:" + siteId].awaitingConfirmation, false);
+  assert.ok(runtime.actions.every(action => action[0] !== "signin"));
+});
+
+test("a failed attendance verification preserves the last successful profile refresh", async () => {
+  const siteId = "htpt.cc";
+  const refresh = {status: "success", time: new Date().toISOString()};
+  const runtime = harness({
+    tabs: [{...tab, status: "complete", url: "https://www.htpt.cc/index.php"}],
+    inspect: new Error("fixture attendance response missing"),
+    initial: {autoEnabled: false, sites: {[siteId]: {enabled: true}},
+      ["lastResult:" + siteId]: {status: "unknown", profile: {bonus: "10"}, refreshState: refresh}}
+  });
+  const result = await runtime.send({type: "inspect", siteId, background: true, verifySignin: true});
+  assert.equal(result.signinState.status, "error");
+  assert.deepEqual(result.refreshState, refresh);
+  assert.equal(result.profile.bonus, "10");
+  assert.ok(runtime.actions.every(action => action[0] !== "signin"));
 });
 
 test("browser startup recovers a persisted retry without resetting the daily budget", async () => {

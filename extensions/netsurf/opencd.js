@@ -66,6 +66,27 @@
     return control ? {status: "ready", control} : null;
   }
 
+  async function readStatus(url, accountUrl, request, signal, now = new Date()) {
+    if (!supported(url)) throw new Error("unsupported_opencd_status_page");
+    const account = new URL(accountUrl);
+    if (account.origin !== new URL(url).origin || account.pathname !== "/userdetails.php" || account.hash ||
+        !/^\d+$/.test(account.searchParams.get("id") || "") || [...account.searchParams.keys()].length !== 1) throw new Error("invalid_opencd_account");
+    const target = new URL("/plugin_sign-in.php?cmd=get-sign-in-log", url).href;
+    const response = await request(target, {method: "POST", credentials: "same-origin", cache: "no-store", headers: {"X-Requested-With": "XMLHttpRequest"}, body: new URLSearchParams({page: "1", rows: "10"}), signal});
+    if (!response.ok || response.url !== target) {
+      const reason = String(await response.text?.() || "").slice(0, 4000);
+      if (/CSRF|cross.site request forgery|invalid referer|非法请求|请求来源/i.test(reason)) throw new Error("opencd_log_csrf_rejected");
+      throw new Error("invalid_opencd_log_response");
+    }
+    let result;
+    try { result = await response.json(); } catch { throw new Error("invalid_opencd_log_json"); }
+    if (!Array.isArray(result?.rows) || result.rows.some(row => !row || !/^\d+$/.test(String(row.userid)) || typeof row.time !== "string")) throw new Error("invalid_opencd_log_result");
+    return result.rows.some(row => {
+      const date = row.time.trim().match(/^(20\d{2})-(\d{1,2})-(\d{1,2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/);
+      return String(row.userid) === account.searchParams.get("id") && date && Number(date[1]) === now.getFullYear() && Number(date[2]) === now.getMonth() + 1 && Number(date[3]) === now.getDate();
+    });
+  }
+
   async function signin(document, url, visible, operationId, timeoutMs, send) {
     const deadline = Date.now() + timeoutMs;
     const stopped = message => ({status: "manual_required", message, attempted: false});
@@ -89,7 +110,7 @@
     return images.submitImage(document, url, visible, current, operationId, deadline, send, {controls, inspect, name: "OpenCD"});
   }
 
-  const api = {supported, controls, inspect, signin};
+  const api = {supported, controls, inspect, readStatus, signin};
   root.NetSurfOpenCd = api;
   if (typeof module !== "undefined") module.exports = api;
 })(globalThis);

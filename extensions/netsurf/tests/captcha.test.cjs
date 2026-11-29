@@ -43,6 +43,67 @@ test("HDSky actual Showed Up completion is recognized without keeping its succes
   assert.equal(hdsky.inspect(document, "https://hdsky.me/", () => true), null);
 });
 
+test("HDSky status uses the official check action and validates the exact response", async () => {
+  for (const sign of [true, false]) {
+    const result = await hdsky.readStatus("https://hdsky.me/index.php", async (url, options) => {
+      assert.equal(url, "https://hdsky.me/showup.php");
+      assert.equal(options.method, "POST");
+      assert.equal(options.body.toString(), "action=check");
+      assert.equal(options.credentials, "same-origin");
+      assert.equal(options.cache, "no-store");
+      return {ok: true, url, json: async () => ({success: true, sign})};
+    });
+    assert.equal(result, sign);
+  }
+  for (const response of [
+    {ok: false, url: "https://hdsky.me/showup.php", json: async () => ({success: true, sign: true})},
+    {ok: true, url: "https://hdsky.me/login.php", json: async () => ({success: true, sign: true})},
+    {ok: true, url: "https://hdsky.me/showup.php", json: async () => ({success: true, sign: "false"})},
+    {ok: true, url: "https://hdsky.me/showup.php", json: async () => ({success: false, sign: true})}
+  ]) await assert.rejects(() => hdsky.readStatus("https://hdsky.me/", async () => response));
+  await assert.rejects(() => hdsky.readStatus("https://hdsky.me/?other", async () => {throw Error("must_not_fetch");}), /unsupported/);
+});
+
+test("HDSky preserves native CAPTCHA rejection and unknown failure messages", () => {
+  for (const [text, expected] of [["验证码错误(Wrong CAPTCHA)", /验证码错误/], ["失败,原因未知(Failed,reason unknown)", /原因未知/]]) {
+    const document = {querySelector: () => null, querySelectorAll: selector => selector.includes("layui-layer-content") ? [{textContent: text}] : []};
+    const result = hdsky.inspect(document, "https://hdsky.me/", () => true);
+    assert.equal(result?.status, "error");
+    assert.match(result.message, expected);
+  }
+});
+
+test("OpenCD official log JSON matches the current account and current day", async () => {
+  const now = new Date(2026, 10, 29, 12);
+  for (const [rows, expected] of [
+    [[{userid: "42", time: "2026-11-29 08:06:30"}], true],
+    [[{userid: 42, time: "2026-11-29 08:06:30"}], true],
+    [[{userid: "99", time: "2026-11-29 08:06:30"}, {userid: "42", time: "2026-11-28 08:06:30"}], false],
+    [[], false]
+  ]) {
+    const actual = await opencd.readStatus("https://open.cd/", "https://open.cd/userdetails.php?id=42", async (url, options) => {
+      assert.equal(url, "https://open.cd/plugin_sign-in.php?cmd=get-sign-in-log");
+      assert.equal(options.method, "POST");
+      assert.equal(options.headers["X-Requested-With"], "XMLHttpRequest");
+      assert.equal(options.body.toString(), "page=1&rows=10");
+      assert.equal(options.credentials, "same-origin");
+      assert.equal(options.cache, "no-store");
+      return {ok: true, url, json: async () => ({total: rows.length, rows})};
+    }, undefined, now);
+    assert.equal(actual, expected);
+  }
+  for (const account of ["https://other.test/userdetails.php?id=42", "https://open.cd/userdetails.php?id=42&other=1", "https://open.cd/userdetails.php?id=42#other"]) {
+    let called = false;
+    await assert.rejects(() => opencd.readStatus("https://open.cd/", account, async () => {called = true;}));
+    assert.equal(called, false);
+  }
+  for (const response of [
+    {ok: false, url: "https://open.cd/plugin_sign-in.php?cmd=get-sign-in-log", json: async () => ({rows: []})},
+    {ok: true, url: "https://open.cd/login.php", json: async () => ({rows: []})},
+    {ok: true, url: "https://open.cd/plugin_sign-in.php?cmd=get-sign-in-log", json: async () => ({rows: null})}
+  ]) await assert.rejects(() => opencd.readStatus("https://open.cd/", "https://open.cd/userdetails.php?id=42", async () => response));
+});
+
 function runtime(overrides = {}, siteId = "hdsky.me") {
   const state = {autoEnabled: true, sites: {[siteId]: {enabled: true, refreshOnly: false}}, operation: {tabId: 7, startedAt: 123, day: sites.day(), deadline: Date.now() + 10000, phase: "preparing", awaitingConfirmation: true}, ...overrides};
   const sender = {id: "own", frameId: 0, tab: {id: 7}, url: `https://${siteId}/`};
@@ -59,6 +120,43 @@ function runtime(overrides = {}, siteId = "hdsky.me") {
 }
 
 const recognition = {type: "captcha-recognize", operationId: 123, image: "data:image/png;base64,AAAA"};
+
+test("OpenCD native log reader is restricted to the granted own top-level homepage", async () => {
+  const current = runtime({}, "open.cd");
+  let executed = 0;
+  current.chrome.scripting = {executeScript: async options => {
+    executed += 1;
+    assert.equal(options.world, "MAIN");
+    assert.deepEqual(options.target, {tabId: 7, frameIds: [0]});
+    assert.deepEqual(options.args, ["https://open.cd/", 8000]);
+    return [{result: {ok: true, status: 200, url: "https://open.cd/plugin_sign-in.php?cmd=get-sign-in-log", data: {rows: [{userid: "42", time: "2026-11-29 08:06:30"}]}}}];
+  }};
+  assert.equal((await current.service.handle({type: "opencd-read-log"}, current.sender)).status, 200);
+  assert.equal(executed, 1);
+  for (const change of [c => {c.sender.frameId = 1;}, c => {c.sender.id = "other";}, c => {c.sender.url = "https://other.test/";}, c => {c.sender.url = "https://open.cd/logout.php";}, c => {c.sender.url = "https://open.cd/?other";}, c => {c.state.sites["open.cd"].enabled = false;}, c => {c.chrome.permissions.contains = async () => false;}, c => {c.chrome.tabs.get = async () => ({url: "https://open.cd/other"});}]) {
+    const denied = runtime({}, "open.cd");
+    denied.chrome.scripting = {executeScript: async () => {throw new Error("must_not_execute");}};
+    change(denied);
+    assert.equal((await denied.service.handle({type: "opencd-read-log"}, denied.sender)).accepted, false);
+  }
+});
+
+test("OpenCD native log bridge reports the actual XHR response URL", async () => {
+  const current = runtime({}, "open.cd");
+  current.chrome.scripting = {executeScript: async options => {
+    const originalLocation = globalThis.location;
+    const originalJquery = globalThis.jQuery;
+    globalThis.location = {href: "https://open.cd/", origin: "https://open.cd"};
+    globalThis.jQuery = {ajaxSettings: {xhr: () => ({responseURL: "https://open.cd/login.php"})}, ajax: settings => {
+      settings.xhr?.();
+      settings.success({rows: []}, "success", {status: 200});
+    }};
+    try { return [{result: await options.func(...options.args)}]; }
+    finally { globalThis.location = originalLocation; globalThis.jQuery = originalJquery; }
+  }};
+  const result = await current.service.handle({type: "opencd-read-log"}, current.sender);
+  assert.equal(result.url, "https://open.cd/login.php");
+});
 
 test("PTSBao OCR is scoped to the top-level attendance form continuation and one ticket", async () => {
   const current = runtime({}, "ptsbao.club");

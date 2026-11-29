@@ -10,7 +10,7 @@ const webdav = NetSurfWebdav.create(chrome, NetSurfCredentialStore.create("netsu
 });
 const periodic = globalThis.NetSurfPeriodicBackground.create(chrome);
 const captchaOcr = globalThis.NetSurfCaptchaBackground.create(chrome, sites, readState);
-const contentRevision = "2026-11-29-piggo-credentials-v116";
+const contentRevision = "2026-11-29-captcha-status-v128";
 let actionQueue = Promise.resolve();
 let settingsQueue = Promise.resolve();
 let scheduleQueue = Promise.resolve();
@@ -99,13 +99,13 @@ async function confirmationFailure(tab, siteId, reason = "核验超时，未取�
   return save({...adapter(siteId, url).result("error", url), confirmationFailed: true, ...(snapshot?.refreshCheck && snapshot.status === "error" ? {refreshCheck: true} : {}), message: `签到核验失败：${reason}；已停止提交及自动核验，可手动刷新检查结果，避免重复签到`, diagnostic: {...snapshot?.diagnostic, phase: "签到核验", path: new URL(url).pathname, elapsedMs: state.operation?.startedAt ? Math.max(0, Date.now() - state.operation.startedAt) : 0}}, tab?.id, false, siteId);
 }
 
-async function save(result, tabId, verified = false, siteId = "piggo") {
-  const next = (resultQueues.get(siteId) || Promise.resolve()).catch(() => {}).then(() => persistResult(result, tabId, verified, siteId));
+async function save(result, tabId, verified = false, siteId = "piggo", attendanceOnly = false) {
+  const next = (resultQueues.get(siteId) || Promise.resolve()).catch(() => {}).then(() => persistResult(result, tabId, verified, siteId, attendanceOnly));
   resultQueues.set(siteId, next);
   return next;
 }
 
-async function persistResult(result, tabId, verified, siteId) {
+async function persistResult(result, tabId, verified, siteId, attendanceOnly) {
   const previous = await readState(siteId);
   const rawResult = {...result};
   const unlockRequired = siteId === "piggo" && result.status === "login_required" && result.path === "/locked";
@@ -125,7 +125,8 @@ async function persistResult(result, tabId, verified, siteId) {
     result = {...result, status: "already_done", confirmedDay: previous.verifiedDay, message: "今日已有已确认签到记录，不重复提交"};
     verified = true;
   }
-  const refreshFailed = previous.verifiedDay === today() && !previous.sites[siteId].refreshOnly && ["error", "no_tab"].includes(result.status);
+  if (attendanceOnly && previous.verifiedDay === today() && ["error", "unknown", "no_tab"].includes(result.status)) return previous.lastResult;
+  const refreshFailed = !attendanceOnly && previous.verifiedDay === today() && !previous.sites[siteId].refreshOnly && ["error", "no_tab"].includes(result.status);
   if (refreshFailed) {
     result = {...result, status: "already_done", confirmedDay: previous.verifiedDay, confirmationFailed: false, refreshError: result.message || "页面通信失败", message: `今日已签到；本次账号刷新失败：${result.message || "页面通信失败"}；已保留确认状态`};
     verified = true;
@@ -143,7 +144,7 @@ async function persistResult(result, tabId, verified, siteId) {
     result = {...result, status: "already_done", message: "今日已签到；本次页面未识别签到入口，已保留确认状态"};
   }
   const profile = sites.profile(previous.lastResult?.profile);
-  const profileSucceeded = !refreshFailed && verified && ["ready", "success", "already_done", "profile_only", "refreshed", "unknown", "pending"].includes(result.status) && Object.values(sites.profile(result.profile)).some(Boolean);
+  const profileSucceeded = !attendanceOnly && !refreshFailed && verified && ["ready", "success", "already_done", "profile_only", "refreshed", "unknown", "pending"].includes(result.status) && Object.values(sites.profile(result.profile)).some(Boolean);
   if (profileSucceeded) for (const [field, value] of Object.entries(sites.profile(result.profile))) if (value) profile[field] = value;
   const saved = {...result, siteId, profile, tabId, verified, profileTime: profileSucceeded ? result.time : previous.lastResult?.profileTime || previous.lastResult?.time};
   const compact = value => value && Object.fromEntries(["status", "message", "time", "verified", "confirmedDay", "confirmationFailed"].filter(key => value[key] !== undefined).map(key => [key, value[key]]));
@@ -300,6 +301,8 @@ async function freshPage(tab, timeoutSeconds = 30, reuseCurrentPage = false, ski
     return recovered;
   }
   if (NetSurfRules.get(sites.get(siteId).origin)?.browserLogin && Object.values(refreshed.profile || {}).some(Boolean) && ["refreshed", "ready", "profile_only", "success", "already_done"].includes(refreshed.status)) await chrome.storage.local.set({[sites.key("browserLoginAttempt", siteId)]: null});
+  // HDSky's old page label must not override its fresh official status check.
+  if (siteId === "hdsky.me" && !dataOnly) return refreshed;
   if (refreshed.status === "error" && ["success", "already_done"].includes(current.status)) return {...current, message: `${current.message}；账号数据刷新失败，已保留旧数据`};
   if (!dataOnly && ["success", "already_done"].includes(current.status) && ["ready", "unknown"].includes(refreshed.status)) return {...refreshed, status: current.status, message: current.message};
   if (refreshed.status === "ready" && confirmedPersistentForm(await readState(siteId), siteId)) return {...refreshed, status: "already_done", confirmedDay: today(), message: "今日已有已确认签到记录，不重复提交"};
@@ -414,7 +417,7 @@ async function handle(message, sender) {
     resultQueues.set(site.id, next);
     return next;
   }
-  if (["captcha-open", "captcha-recognize", "captcha-submit"].includes(message.type)) return captchaOcr.handle(message, sender);
+  if (["captcha-open", "captcha-recognize", "captcha-submit", "opencd-read-log"].includes(message.type)) return captchaOcr.handle(message, sender);
   if (message.type === "periodic-permit") return periodic.permit(message, sender);
   if (message.type?.startsWith("periodic-")) {
     if (sender.url?.split("#")[0] !== chrome.runtime.getURL("dashboard.html")) return {error: "消息来源不是 NetSurf 操作界面"};
@@ -525,7 +528,12 @@ async function handle(message, sender) {
     }
     return {results: Object.fromEntries(results), skipped};
   }
-  if (message.type === "inspect") return recordActivity("inspect", await inspectSite(siteId, message.background === true, message.passive === true));
+  if (message.type === "inspect") {
+    const result = message.verifySignin === true
+      ? await refreshSite(siteId, site.mode === "profile", false, site.mode !== "profile")
+      : await inspectSite(siteId, message.background === true, message.passive === true);
+    return recordActivity("inspect", result);
+  }
   if (message.type === "run") {
     const state = await readState(siteId);
     if (!state.sites[siteId].enabled) return {siteId, status: "disabled", message: `${site.name} 已停用`};
@@ -731,18 +739,25 @@ async function navigateTaskPage(tab, deadline, siteId, requireReady = true) {
   throw failure || new Error("站点加载超时");
 }
 
-async function refreshSite(siteId, profileOnly = false, automatic = false) {
+async function refreshSite(siteId, profileOnly = false, automatic = false, verifySignin = false) {
   const state = await readState(siteId);
   if (!state.sites[siteId].enabled) return {siteId, status: "disabled", message: `${sites.get(siteId).name} 已停用`};
   const site = sites.get(siteId);
+  if (verifySignin && state.sites[siteId].refreshOnly) {
+    profileOnly = true;
+    verifySignin = false;
+  }
+  const rule = NetSurfRules.get(site.origin);
   await closeTaskTab();
   const deadline = Date.now() + state.sites[siteId].timeout * 1000;
-  let tab = await selectTab(siteId);
+  let tab = verifySignin && rule?.verifyInNewPage ? undefined : await selectTab(siteId);
   const attendancePage = tab && new URL(tab.url).pathname === new URL(site.signinPath, site.origin).pathname && new URL(site.signinPath, site.origin).pathname !== new URL(site.homePath, site.origin).pathname;
   const recoverAttendance = unresolvedSubmission(state) && attendancePage && !state.sites[siteId].refreshOnly;
-  const loadedHome = NetSurfRules.get(site.origin)?.renderedHome && tab?.status === "complete" && new URL(tab.url).pathname === "/" && !new URL(tab.url).search && !new URL(tab.url).hash;
+  const tabUrl = tab && new URL(tab.url);
+  const homePaths = verifySignin ? [site.homePath, ...(rule?.homePaths || [])] : rule?.renderedHome ? ["/"] : [];
+  const loadedHome = tab?.status === "complete" && !tabUrl.search && !tabUrl.hash && homePaths.includes(tabUrl.pathname);
   const existingLock = siteId === "piggo" && tab?.url === `${site.origin}/locked`;
-  if ((profileOnly || state.sites[siteId].refreshOnly) && (attendancePage || NetSurfRules.get(site.origin)?.renderedCalendar && !existingLock) || ["zhuque.in", "kp.m-team.cc"].includes(siteId) || NetSurfRules.get(site.origin)?.refreshInNewPage && !recoverAttendance && !loadedHome) tab = undefined;
+  if ((profileOnly || state.sites[siteId].refreshOnly) && (attendancePage || rule?.renderedCalendar && !existingLock) || ["zhuque.in", "kp.m-team.cc"].includes(siteId) || rule?.refreshInNewPage && !recoverAttendance && !loadedHome) tab = undefined;
   let created = false;
   try {
     if (!await chrome.permissions.contains({origins: sites.origins(sites.get(siteId))})) throw new Error("未授予站点访问权限，请在站点设置重新启用");
@@ -755,16 +770,21 @@ async function refreshSite(siteId, profileOnly = false, automatic = false) {
     const current = await readState(siteId);
     if (!current.sites[siteId].enabled) return {siteId, status: "disabled", message: `${sites.get(siteId).name} 已停用`};
     if (Date.now() >= deadline) throw new Error("页面加载超时");
-    const snapshot = {...await freshPage(tab, (deadline - Date.now()) / 1000, created, false, false, profileOnly, automatic), refreshCheck: true};
+    const snapshot = await freshPage(tab, (deadline - Date.now()) / 1000, created, verifySignin, verifySignin, profileOnly, automatic, !verifySignin);
+    if (!verifySignin) snapshot.refreshCheck = true;
     if (profileOnly) return await save({...snapshot,profileRefresh:true},tab.id,true,siteId);
     if (unresolvedSubmission(state) && ["ready", "unknown", "pending", "error"].includes(snapshot.status)) {
-      if (snapshot.status !== "error") await save(snapshot, tab.id, true, siteId);
+      if (snapshot.status !== "error") await save(snapshot, tab.id, true, siteId, verifySignin);
       return await confirmationFailure(tab, siteId, snapshot.status === "error" ? snapshot.message || "只读核验请求失败" : "只读核验未发现今日签到完成标记", snapshot);
     }
-    return await save(snapshot, tab.id, true, siteId);
+    return await save(snapshot, tab.id, true, siteId, verifySignin);
   } catch (error) {
     if (profileOnly) return await save({...adapter(siteId,tab?.url).result("error",tab?.url || site.origin),profileRefresh:true,message:`资料刷新失败：${error.message || "页面通信失败"}`},tab?.id,false,siteId);
     if (unresolvedSubmission(state)) return await confirmationFailure(tab, siteId, `只读核验失败：${error.message || "页面通信失败"}`);
+    if (verifySignin) {
+      const failure = adapter(siteId, tab?.url).result("error", tab?.url || site.origin);
+      return await save({...failure, message: "签到核验失败：" + (error.message || "页面通信失败")}, tab?.id, false, siteId, true);
+    }
     return await save({...adapter(siteId, tab?.url).result("error", tab?.url || sites.get(siteId).origin), message: `后台刷新失败：${error.message || "页面通信失败"}`, refreshCheck: true}, tab?.id, false, siteId);
   } finally {
     if (created) await closeTaskTab();
@@ -821,6 +841,7 @@ async function confirmSubmission(tab, deadline, siteId, manual = false) {
     }
     try {
       const current = await pageMessage(tab.id, {type: "inspect"}, Math.max(1, Math.min(1000, deadline - Date.now())));
+      if (siteId === "hdsky.me" && current.status === "error") return confirmationFailure(tab, siteId, current.message || "HDSky 原站返回签到失败", current);
       challengeSnapshot = current.challengePending ? current : undefined;
       if (confirmed.includes(current.status) && !current.challengePending) return save(current, tab.id, true, siteId);
       if (NetSurfRules.get(sites.get(siteId).origin)?.continueAttendanceForm && latest.operation?.phase === "entry" && current.status === "ready" && current.path === sites.get(siteId).signinPath) {

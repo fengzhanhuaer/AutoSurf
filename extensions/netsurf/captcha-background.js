@@ -2,6 +2,35 @@
   function create(chrome, sites, readState) {
     let queue = Promise.resolve();
 
+    async function readOpenCdLog(sender, timeoutMs) {
+      let target;
+      try { target = new URL(sender.url); } catch { return {accepted: false}; }
+      if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0 || target.protocol !== "https:" ||
+          !["open.cd", "www.open.cd"].includes(target.hostname) || target.port || target.username || target.password || target.search || target.hash || !["/", "/index.php"].includes(target.pathname)) return {accepted: false};
+      const site = sites.resolve(sender.url);
+      if (site?.id !== "open.cd" || !(await readState(site.id)).sites[site.id]?.enabled || !await chrome.permissions.contains({origins: sites.origins(site)})) return {accepted: false};
+      if ((await chrome.tabs.get(sender.tab.id)).url !== sender.url) return {accepted: false};
+      const timeout = Number.isFinite(timeoutMs) ? Math.max(1, Math.min(8000, timeoutMs)) : 8000;
+      const results = await chrome.scripting.executeScript({target: {tabId: sender.tab.id, frameIds: [0]}, world: "MAIN", args: [sender.url, timeout], func: async (expectedUrl, timeout) => {
+        if (location.href !== expectedUrl || typeof globalThis.jQuery?.ajax !== "function") return {accepted: false};
+        const url = new URL("/plugin_sign-in.php?cmd=get-sign-in-log", location.origin).href;
+        const xhrFactory = globalThis.jQuery.ajaxSettings?.xhr;
+        let nativeXhr;
+        // Use the site's own AJAX setup, including its origin/CSRF checks.
+        return new Promise(resolve => {
+          globalThis.jQuery.ajax({url, type: "POST", data: {page: "1", rows: "10"}, dataType: "json", timeout,
+            xhr: typeof xhrFactory === "function" ? function () { nativeXhr = xhrFactory.call(this); return nativeXhr; } : undefined,
+            success: (data, _text, xhr) => resolve({ok: true, status: xhr.status, url: nativeXhr?.responseURL || xhr.responseURL || "", data: {
+              total: data?.total,
+              rows: Array.isArray(data?.rows) ? data.rows.map(row => row && {userid: row.userid, time: row.time}) : null
+            }}),
+            error: xhr => resolve({ok: false, status: xhr.status, url: nativeXhr?.responseURL || xhr.responseURL || ""})
+          });
+        });
+      }});
+      return results[0]?.result || {accepted: false};
+    }
+
     async function permitted(message, sender, phase) {
       let target;
       try { target = new URL(sender.url); } catch { return null; }
@@ -34,6 +63,7 @@
     }
 
     async function action(message, sender) {
+      if (message.type === "opencd-read-log") return readOpenCdLog(sender, message.timeoutMs);
       if (message.type === "captcha-open") {
         const permittedEntry = await permitted(message, sender, "preparing");
         if (permittedEntry?.siteId !== "open.cd" || permittedEntry.operation.captchaOpened) return {accepted: false};
