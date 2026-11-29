@@ -30,7 +30,7 @@ async def test_signin_and_refresh_columns_remain_independent(tmp_path):
                   lastResult:{status:'already_done',verified:true,time,profile:{bonus:'123'},
                     refreshState:{status:'error',time,message:'首页请求超时'}}};
               }}}};""")
-            await page.goto("http://netsurf.test/dashboard.html")
+            await page.goto("http://netsurf.test/dashboard.html#maintenance")
             await expect(page.locator(".overview-table th")).to_have_count(11)
             await expect(page.locator("#piggo-row td")).to_have_count(11)
             await expect(page.locator("#site-status")).to_have_text("已完成")

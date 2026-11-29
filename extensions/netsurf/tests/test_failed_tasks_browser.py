@@ -156,8 +156,11 @@ event.preventDefault();fetch('/attendance-ajax.php',{credentials:'include'});
                     sites:Object.fromEntries(sites.catalog.map(site=>[site.id,{enabled:site.id==='pterclub.net'}]))});
                 await reschedule();
             }""")
-            result = await worker.evaluate("async () => await batchSignIn('pterclub.net')")
-            assert result["status"] in ("already_done", "success")
+            # Use the same queue as a dashboard click so extension startup cannot interrupt the test task.
+            result = await worker.evaluate("""() => new Promise(resolve => enqueueAction(
+                {type:'run',siteId:'pterclub.net'}, {url:chrome.runtime.getURL('dashboard.html')}, resolve
+            ))""")
+            assert result["status"] in ("already_done", "success"), (result, requests)
             submission = ("https://pterclub.net/attendance-ajax.php", False)
             assert requests.count(submission) == 1
             submitted_at = requests.index(submission)

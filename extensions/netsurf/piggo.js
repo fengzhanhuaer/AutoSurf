@@ -76,11 +76,11 @@
     if (passwords.length !== 1 || passwords[0].autocomplete === "new-password") return null;
     const password = passwords[0];
     const form = password.form;
-    if (!form || !["", "_self"].includes(form.getAttribute("target") || "")) return null;
+    if (!form || password.readOnly || !["", "_self"].includes(form.getAttribute("target") || document.querySelector('base[target]')?.getAttribute("target") || "")) return null;
     if (locked ? target.search || target.hash || document.querySelector('#idle-lock-title')?.textContent.trim() !== "页面已锁定" || !form.matches('form.step-up') || form.hasAttribute('action') : form.method.toLowerCase() !== "post") return null;
     const allowedAction = action => {
       try {
-        const destination = new URL(action || url, url);
+        const destination = new URL(action || url, document.baseURI || url);
         return destination.origin === origin && !destination.search && !destination.hash && [target.pathname, "/takelogin.php"].includes(destination.pathname);
       } catch { return false; }
     };
@@ -88,9 +88,10 @@
     const usernames = Array.from(form.querySelectorAll('input')).filter(element => (locked ? element.matches('input.username-a11y[name="username"][autocomplete="username"][readonly]') : visible(element)) && ["text", "email"].includes(element.type) && /^(?:username|user|email|login)$/i.test(element.name || element.autocomplete || element.id));
     const controls = Array.from(form.querySelectorAll('button, input[type="submit"]')).filter(element => visible(element) && element.type === "submit" && (locked ? /^解锁$/ : /^(?:登\s*录|登入|log\s*in|sign\s*in)$/i).test((element.textContent || element.value || "").trim()));
     if (usernames.length !== 1 || controls.length !== 1 || controls[0].form !== form || controls[0].hasAttribute("formtarget") && !["", "_self"].includes(controls[0].getAttribute("formtarget")) || controls[0].hasAttribute("formaction") && !allowedAction(controls[0].getAttribute("formaction"))) return null;
+    if (!locked && usernames[0].readOnly || controls[0].hasAttribute("formmethod") && (locked || controls[0].formMethod !== "post")) return null;
     const extraInput = Array.from(form.querySelectorAll('input')).some(element => visible(element) && ![usernames[0], password, controls[0]].includes(element) && !["hidden", "checkbox", "submit", "button"].includes(element.type));
     const challenge = extraInput || document.querySelector('iframe[src*="captcha" i], iframe[src*="challenges.cloudflare.com"], .g-recaptcha, .h-captcha, .cf-turnstile, input[name*="captcha" i], input[name="imagestring"]') || /验证码|驗證碼|二步验证|两步验证|动态口令|one.time.password|verification.code/i.test(form.textContent || "");
-    return {form, password, locked, control: controls[0], manual: Boolean(challenge), filled: Boolean(usernames[0].value.trim() && password.value), valid: form.checkValidity()};
+    return {form, username: usernames[0], password, locked, control: controls[0], manual: Boolean(challenge), filled: Boolean(usernames[0].value.trim() && password.value), valid: form.checkValidity()};
   }
 
   function browserLoginPath(document, url) {
@@ -287,7 +288,11 @@
   }
 
   function result(status, url) {
-    return {status, message: labels[status] || labels.unknown, path: isPiggo(url) ? new URL(url).pathname : "", time: new Date().toISOString()};
+    const path = isPiggo(url) ? new URL(url).pathname : "";
+    const message = status === "login_required" && rule?.browserLogin && path === "/locked"
+      ? "PigGo 页面已锁定，请在原站解锁后刷新"
+      : labels[status] || labels.unknown;
+    return {status, message, path, time: new Date().toISOString()};
   }
 
   function accountLink(document) {

@@ -1,16 +1,31 @@
-importScripts("catalog.js", "site-rules.js", "sites.js", "hdsky.js", "opencd.js", "ptsbao.js", "freefarm.js", "pt52.js", "piggo.js", "captcha-background.js", "periodic.js", "periodic-background.js", "backup.js");
+importScripts("catalog.js", "site-rules.js", "sites.js", "hdsky.js", "opencd.js", "ptsbao.js", "freefarm.js", "pt52.js", "piggo.js", "credential-store.js", "captcha-background.js", "periodic.js", "periodic-background.js", "backup.js", "webdav-backup.js");
 
 const piggo = globalThis.NetSurfPiggo;
 const sites = globalThis.NetSurfSites;
 const backup = globalThis.NetSurfBackup;
+const piggoCredentials = globalThis.NetSurfPiggoCredentials;
+const webdav = NetSurfWebdav.create(chrome, NetSurfCredentialStore.create("netsurf-webdav-config", "webdav"), {snapshot: completeBackup});
 const periodic = globalThis.NetSurfPeriodicBackground.create(chrome);
 const captchaOcr = globalThis.NetSurfCaptchaBackground.create(chrome, sites, readState);
-const contentRevision = "2026-11-29-hdarea-profile-v111-2";
+const contentRevision = "2026-11-29-piggo-credentials-v116";
 let actionQueue = Promise.resolve();
 let settingsQueue = Promise.resolve();
 let scheduleQueue = Promise.resolve();
 let dashboardQueue = Promise.resolve();
 const resultQueues = new Map();
+
+async function completeBackup(settings) {
+  const document = backup.create(settings, await chrome.cookies.getAll({partitionKey: {}}));
+  const saved = await piggoCredentials.summary();
+  const piggoLogin = saved ? await piggoCredentials.read(saved.id) : null;
+  if (piggoLogin) document.siteCredentials = {piggo: piggoLogin};
+  return document;
+}
+
+function validPiggoCredentials(username, password) {
+  return typeof username === "string" && username.length <= 256 && !/[\r\n]/.test(username) &&
+    typeof password === "string" && password.length > 0 && password.length <= 1024 && !/[\r\n]/.test(password);
+}
 
 async function withWorkerAlive(action) {
   const timer = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 20000);
@@ -90,11 +105,13 @@ async function save(result, tabId, verified = false, siteId = "piggo") {
 async function persistResult(result, tabId, verified, siteId) {
   const previous = await readState(siteId);
   const rawResult = {...result};
+  const unlockRequired = siteId === "piggo" && result.status === "login_required" && result.path === "/locked";
   if (result.profileRefresh) {
     const succeeded = verified && ["refreshed","ready","already_done","success","profile_only"].includes(result.status) && Object.values(sites.profile(result.profile)).some(Boolean);
     const profile = sites.profile(previous.lastResult?.profile);
     if (succeeded) for (const [key,value] of Object.entries(sites.profile(result.profile))) if (value) profile[key]=value;
     const refreshState = {status:succeeded ? "success" : "error",message:succeeded ? "账号数据已刷新" : result.message || "未读取到账号资料",time:result.time || new Date().toISOString()};
+    if (unlockRequired) refreshState.requiresUnlock = true;
     const saved = {...(previous.lastResult || result),siteId,profile,
       signinState:previous.lastResult?.signinState || (previous.lastResult ? Object.fromEntries(["status","message","time","verified","confirmedDay","confirmationFailed"].filter(key=>previous.lastResult[key]!==undefined).map(key=>[key,previous.lastResult[key]])) : {status:"unknown"}),
       refreshState,profileTime:succeeded ? refreshState.time : previous.lastResult?.profileTime || previous.lastResult?.time};
@@ -133,6 +150,7 @@ async function persistResult(result, tabId, verified, siteId) {
   saved.refreshState = previous.lastResult?.refreshState;
   if (profileSucceeded) saved.refreshState = {status: "success", message: "账号数据已刷新", time: result.time};
   else if (rawResult.refreshCheck || refreshFailed) saved.refreshState = {status: "error", message: rawResult.message || "账号数据刷新失败", time: rawResult.time};
+  if (unlockRequired && rawResult.refreshCheck) saved.refreshState.requiresUnlock = true;
   const state = {[sites.key("lastResult", siteId)]: saved};
   if (profileSucceeded) state[sites.key("refreshedDay", siteId)] = today();
   if (verified && ["success", "already_done"].includes(result.status)) {
@@ -152,11 +170,11 @@ async function recordActivity(type, result) {
   return result;
 }
 
-async function selectTab(siteId = "piggo") {
+async function selectTab(siteId = "piggo", preferredUrl) {
   const patterns = sites.origins(sites.get(siteId));
   const tabs = await chrome.tabs.query({url: patterns});
   tabs.sort((left, right) => Number(right.active) - Number(left.active) || (right.lastAccessed || 0) - (left.lastAccessed || 0));
-  return tabs[0];
+  return (preferredUrl && tabs.find(tab => tab.url === preferredUrl)) || tabs[0];
 }
 
 function ensureContent(tab, siteId, timeoutMs = 3000) {
@@ -181,13 +199,21 @@ async function recoverBrowserLogin(tab, deadline, current, automatic) {
   if (!site || !NetSurfRules.get(site.origin)?.browserLogin) return current;
   const key = sites.key("browserLoginAttempt", site.id);
   const previous = (await chrome.storage.local.get(key))[key];
-  if (previous?.phase === "submitted") return {...current, message: "PigGo 已尝试登录一次但未确认成功，请在网页中完成登录后刷新"};
+  if (previous?.phase === "submitted") {
+    const message = current.path === "/locked"
+      ? "PigGo 已尝试解锁一次，结果未确认，请在原站检查后刷新"
+      : "PigGo 已尝试登录一次但未确认成功，请在网页中完成登录后刷新";
+    return {...current, message};
+  }
   const state = await readState(site.id);
   if (!state.sites[site.id].enabled || automatic && !state.autoEnabled || Date.now() >= deadline) return current;
   const attemptId = `${Date.now()}:${tab.id}`;
-  await chrome.storage.local.set({[key]: {attemptId, tabId: tab.id, phase: "waiting", deadline, automatic}});
+  const loginPath = current.browserLoginPath || current.path;
+  const path = ["/login", "/login.php", "/locked"].includes(loginPath) ? loginPath : "/login";
+  const saved = await piggoCredentials.summary().catch(() => null);
+  const credentialId = saved && (path === "/locked" || saved.hasUsername) ? saved.id : null;
+  await chrome.storage.local.set({[key]: {attemptId, tabId: tab.id, phase: "waiting", path, deadline, automatic, credentialId}});
   try {
-    const path = ["/login", "/login.php", "/locked"].includes(current.browserLoginPath || current.path) ? current.browserLoginPath || current.path : "/login";
     const url = new URL(path, new URL(tab.url).origin).href;
     const live = (await chrome.tabs.query({url: sites.origins(site)})).find(candidate => candidate.id === tab.id);
     if (live) tab.url = live.url;
@@ -209,7 +235,7 @@ async function recoverBrowserLogin(tab, deadline, current, automatic) {
     const remaining = Math.max(1, deadline - Date.now());
     let response;
     try {
-      response = await pageMessage(tab.id, {type: "browser-login", attemptId, timeoutMs: Math.min(8000, remaining)}, remaining);
+      response = await pageMessage(tab.id, {type: "browser-login", attemptId, useSavedCredential: Boolean(credentialId), timeoutMs: Math.min(8000, remaining)}, remaining);
     } catch {
       // A successful native login may unload the message port. Verify the page;
       // never infer failure means it is safe to submit again.
@@ -233,7 +259,7 @@ async function recoverBrowserLogin(tab, deadline, current, automatic) {
       } catch {}
       await new Promise(resolve => setTimeout(resolve, Math.min(200, Math.max(1, deadline - Date.now()))));
     }
-    return {...current, message: "PigGo 登录已提交但未确认成功，已停止自动重试，请在网页中检查"};
+    return {...current, message: current.path === "/locked" ? "PigGo 解锁已提交，结果未确认，请在原站检查" : "PigGo 登录已提交但未确认成功，已停止自动重试，请在网页中检查"};
   } finally {
     const attempt = (await chrome.storage.local.get(key))[key];
     if (attempt?.attemptId === attemptId && attempt.phase !== "submitted") await chrome.storage.local.set({[key]: null});
@@ -317,7 +343,7 @@ async function inspectSite(siteId, background = false, passive = false) {
   if (!state.sites[siteId].enabled) return {siteId, status: "disabled", message: `${site.name} 已停用`};
   if (passive && state.lastResult?.confirmationFailed) return state.lastResult;
   if (background) return refreshSite(siteId, true);
-  if (state.lastResult?.status === "pending" || unresolvedSubmission(state)) return refreshSite(siteId);
+  if (state.lastResult?.status === "pending" || unresolvedSubmission(state)) return refreshSite(siteId, state.sites[siteId].refreshOnly || site.mode === "profile");
   const tab = await selectTab(siteId);
   if (!tab) {
     if (state.lastResult?.status === "no_tab" && state.verifiedDay === today()) {
@@ -333,16 +359,54 @@ async function inspectSite(siteId, background = false, passive = false) {
 }
 
 async function handle(message, sender) {
+  if (message.type === "webdav-backup") {
+    if (sender.url?.split("#")[0] !== chrome.runtime.getURL("dashboard.html")) return {error: "请从 NetSurf 备份设置执行"};
+    return withWorkerAlive(() => webdav.dispatch(message)).catch(error => ({error: error.message || "无法读取 WebDAV 配置"}));
+  }
+  if (message.type === "piggo-credentials") {
+    if (sender.url?.split("#")[0] !== chrome.runtime.getURL("dashboard.html")) return {error: "请在 NetSurf 站点设置管理密码"};
+    try {
+      if (message.action === "status") return {configured: Boolean(await piggoCredentials.summary())};
+      if (message.action === "remove") {
+        await piggoCredentials.remove();
+        return {configured: false};
+      }
+      if (message.action === "save") {
+        const {username, password} = message;
+        if (!validPiggoCredentials(username, password)) return {error: "请输入有效的 PigGo 用户名和密码"};
+        await piggoCredentials.save(username.trim(), password);
+        return {configured: true};
+      }
+    } catch { return {error: "无法访问本机保存的 PigGo 密码"}; }
+    return {error: "未知密码设置操作"};
+  }
   if (message.type === "browser-login-permit") {
     const site = sites.resolve(sender.url);
-    if (!site || !sender.tab || !NetSurfRules.get(site.origin)?.browserLogin || !["/login", "/login.php", "/locked"].includes(new URL(sender.url).pathname)) return {accepted: false};
+    if (!site || !sender.tab || !NetSurfRules.get(site.origin)?.browserLogin) return {accepted: false, reason: "page"};
     const next = (resultQueues.get(site.id) || Promise.resolve()).catch(() => {}).then(async () => {
       const key = sites.key("browserLoginAttempt", site.id);
       const attempt = (await chrome.storage.local.get(key))[key];
       const state = await readState(site.id);
-      if (!state.sites[site.id].enabled || attempt?.automatic && !state.autoEnabled || attempt?.phase !== "waiting" || attempt.tabId !== sender.tab.id || attempt.attemptId !== message.attemptId || !(Date.now() < attempt.deadline) || !await chrome.permissions.contains({origins: sites.origins(site)})) return {accepted: false};
+      if (attempt?.phase !== "waiting" || attempt.tabId !== sender.tab.id || attempt.attemptId !== message.attemptId) return {accepted: false};
+      if (!(Date.now() < attempt.deadline)) return {accepted: false, reason: "deadline"};
+      if (!state.sites[site.id].enabled || attempt.automatic && !state.autoEnabled || !await chrome.permissions.contains({origins: sites.origins(site)})) return {accepted: false, reason: "settings"};
+      const source = new URL(sender.url);
+      const target = attempt.path ? `${site.origin}${attempt.path}` : source.href;
+      if (!["/login", "/login.php", "/locked"].includes(new URL(target).pathname)) return {accepted: false, reason: "page"};
+      if (source.href !== target) {
+        // Chrome can report the old committed URL of an SPA content script after an in-page redirect.
+        const tabs = await chrome.tabs.query({url: sites.origins(site)});
+        if (sender.frameId !== 0 || !tabs.some(tab => tab.id === sender.tab.id && tab.url === target)) return {accepted: false, reason: "page"};
+      }
+      let credential;
+      if (attempt.credentialId) {
+        if (site.id !== "piggo" || sender.frameId !== 0 || !attempt.path) return {accepted: false, reason: "page"};
+        credential = await piggoCredentials.read(attempt.credentialId).catch(() => null);
+        if (!credential) return {accepted: false, reason: "credential"};
+      }
+      if (!(Date.now() < attempt.deadline)) return {accepted: false, reason: "deadline"};
       await chrome.storage.local.set({[key]: {...attempt, phase: "submitted"}});
-      return {accepted: true};
+      return credential ? {accepted: true, credential} : {accepted: true};
     });
     resultQueues.set(site.id, next);
     return next;
@@ -414,7 +478,7 @@ async function handle(message, sender) {
   const site = sites.get(siteId);
   if (!site) return {error: "未知 PT 站点"};
   if (message.type === "open") {
-    const tab = await selectTab(siteId);
+    const tab = await selectTab(siteId, siteId === "piggo" && message.unlock === true ? `${site.origin}/locked` : undefined);
     const state = await readState(siteId);
     const statusPath = adapter(siteId, tab?.url).statusPath;
     const targetUrl = statusPath && state.lastResult?.status === "manual_required" ? `${tab ? new URL(tab.url).origin : site.origin}${statusPath}` : null;
@@ -462,7 +526,10 @@ async function handle(message, sender) {
   if (message.type === "run") {
     const state = await readState(siteId);
     if (!state.sites[siteId].enabled) return {siteId, status: "disabled", message: `${site.name} 已停用`};
-    if (state.sites[siteId].refreshOnly || site.mode === "profile") return recordActivity("refresh", await refreshSite(siteId));
+    if (state.sites[siteId].refreshOnly || site.mode === "profile") {
+      // Keep an unresolved sign-in isolated while retaining the normal refresh response otherwise.
+      return recordActivity("refresh", await refreshSite(siteId, unresolvedSubmission(state)));
+    }
     return batchSignIn(siteId);
   }
   if (message.type === "settings") {
@@ -492,10 +559,17 @@ async function handle(message, sender) {
     if (!await chrome.permissions.contains({permissions: ["cookies"], origins: ["http://*/*", "https://*/*"]})) return {error: "需要允许访问所有网站 Cookie 才能备份或还原"};
     if (message.type === "backup") {
       const state = await chrome.storage.local.get(["autoEnabled", "sites", "scheduleConfig", "periodicTasks"]);
-      return {backup: backup.create(state, await chrome.cookies.getAll({partitionKey: {}}))};
+      return {backup: await completeBackup(state)};
     }
-    let validated;
-    try { validated = backup.validate(message.backup); } catch (error) { return {error: error.message}; }
+    let validated, piggoLogin;
+    try {
+      const document = message.backup;
+      validated = backup.validate(document);
+      if (document.siteCredentials !== undefined) {
+        piggoLogin = document.siteCredentials?.piggo;
+        if (!validPiggoCredentials(piggoLogin?.username, piggoLogin?.password)) throw new Error("备份中的站点登录信息格式无效");
+      }
+    } catch (error) { return {error: error.message}; }
     const reset = Object.fromEntries(sites.catalog.flatMap(item => ["operation", "verifiedDay", "refreshedDay", "lastResult", "schedule", "refreshSchedule"].map(field => [sites.key(field, item.id), null])));
     await chrome.storage.local.set({autoEnabled: false, ...reset});
     const previousPeriodic = await periodic.read();
@@ -511,10 +585,14 @@ async function handle(message, sender) {
       catch { failed += 1; }
     }
     if (failed) return {error: `还原未完成：${restored} 条 Cookie 已恢复，${expired} 条已过期，${failed} 条失败。自动签到已关闭，设置未覆盖。`};
+    if (piggoLogin) {
+      try { await piggoCredentials.save(piggoLogin.username, piggoLogin.password); }
+      catch { return {error: `Cookie 已恢复 ${restored} 条，保存的站点密码还原失败。自动签到已关闭。`}; }
+    }
     await chrome.storage.local.set(validated.settings);
     await periodic.resume();
     await reschedule();
-    return {restored, expired, settings: validated.settings};
+    return {restored, expired, ...(piggoLogin ? {sitePasswordsRestored: 1} : {}), settings: validated.settings};
   }
   return null;
 }
@@ -528,7 +606,9 @@ async function finishSettingsSave(response) {
 function alarmName(type, siteId) { return `netsurf-${type}${siteId === "piggo" ? "" : `:${siteId}`}`; }
 
 async function clearSchedules() {
-  for (const alarm of await chrome.alarms.getAll()) if (alarm.name.startsWith("netsurf-") && !alarm.name.startsWith("netsurf-periodic:")) await chrome.alarms.clear(alarm.name);
+  for (const alarm of await chrome.alarms.getAll()) {
+    if (alarm.name.startsWith("netsurf-") && !alarm.name.startsWith("netsurf-periodic:") && alarm.name !== NetSurfWebdav.alarmName) await chrome.alarms.clear(alarm.name);
+  }
 }
 
 async function syncScripts(state) {
@@ -658,10 +738,11 @@ async function refreshSite(siteId, profileOnly = false, automatic = false) {
   const attendancePage = tab && new URL(tab.url).pathname === new URL(site.signinPath, site.origin).pathname && new URL(site.signinPath, site.origin).pathname !== new URL(site.homePath, site.origin).pathname;
   const recoverAttendance = unresolvedSubmission(state) && attendancePage && !state.sites[siteId].refreshOnly;
   const loadedHome = NetSurfRules.get(site.origin)?.renderedHome && tab?.status === "complete" && new URL(tab.url).pathname === "/" && !new URL(tab.url).search && !new URL(tab.url).hash;
-  if ((profileOnly || state.sites[siteId].refreshOnly) && (attendancePage || NetSurfRules.get(site.origin)?.renderedCalendar) || ["zhuque.in", "kp.m-team.cc"].includes(siteId) || NetSurfRules.get(site.origin)?.refreshInNewPage && !recoverAttendance && !loadedHome) tab = undefined;
+  const existingLock = siteId === "piggo" && tab?.url === `${site.origin}/locked`;
+  if ((profileOnly || state.sites[siteId].refreshOnly) && (attendancePage || NetSurfRules.get(site.origin)?.renderedCalendar && !existingLock) || ["zhuque.in", "kp.m-team.cc"].includes(siteId) || NetSurfRules.get(site.origin)?.refreshInNewPage && !recoverAttendance && !loadedHome) tab = undefined;
   let created = false;
   try {
-    if (!await chrome.permissions.contains({origins: sites.origins(sites.get(siteId))})) throw new Error("未授予站点访问权限，请在站点管理重新启用");
+    if (!await chrome.permissions.contains({origins: sites.origins(sites.get(siteId))})) throw new Error("未授予站点访问权限，请在站点设置重新启用");
     if (!tab) {
       tab = await chrome.tabs.create({url: "about:blank", active: false});
       created = true;
@@ -854,10 +935,15 @@ async function alarmAction(alarm) {
 }
 
 chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === NetSurfWebdav.alarmName) {
+    withWorkerAlive(webdav.alarm).catch(() => {});
+    return;
+  }
   actionQueue = actionQueue.catch(() => {}).then(() => withWorkerAlive(() => alarmAction(alarm)));
   actionQueue.catch(() => {});
 });
 function resumeSchedule() {
+  webdav.resume().catch(() => {});
   actionQueue = actionQueue.catch(() => {}).then(() => withWorkerAlive(async () => {
     await closeTaskTab();
     await periodic.resume();
@@ -869,7 +955,7 @@ function resumeSchedule() {
       }
       if (state.lastResult?.status !== "pending" && !unresolvedSubmission(state)) continue;
       if (state.lastResult?.confirmationFailed) { await dailyProfileRefresh(site.id); continue; }
-      if (state.sites[site.id].enabled) await refreshSite(site.id);
+      if (state.sites[site.id].enabled) await refreshSite(site.id, state.sites[site.id].refreshOnly || site.mode === "profile");
       else await confirmationFailure(null, site.id, "站点已停用，核验已停止");
     }
     await reschedule();
@@ -891,6 +977,7 @@ async function installed(details) {
 
 chrome.runtime.onInstalled.addListener(details => installed(details).catch(() => {}));
 chrome.runtime.onStartup.addListener(resumeSchedule);
+webdav.resume().catch(() => {});
 
 function enqueueAction(message, sender, respond) {
   actionQueue = actionQueue.catch(() => {}).then(() => withWorkerAlive(() => {
@@ -904,7 +991,7 @@ function enqueueAction(message, sender, respond) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
   if (message.type === "netsurf-ocr-infer") return;
-  if (["settings", "site-settings", "schedule-settings", "periodic-settings"].includes(message.type)) {
+  if (["settings", "site-settings", "schedule-settings", "periodic-settings", "piggo-credentials"].includes(message.type)) {
     settingsQueue = settingsQueue.catch(() => {}).then(() => withWorkerAlive(() => handle(message, sender)));
     settingsQueue.then(respond).catch(() => respond({error: "设置保存失败，请检查扩展权限并重新加载 NetSurf"}));
   } else if (["inspect", "inspect-all", "run", "run-all", "auto", "backup", "restore", "periodic-inspect", "periodic-run"].includes(message.type)) {

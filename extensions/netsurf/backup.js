@@ -9,16 +9,26 @@
       url = new URL(`${value.secure ? "https" : "http"}://${host}/`);
       if (!host || /[\s\\/?#@]/.test(host) || url.hostname !== host.toLowerCase() || url.port || url.username || url.password) throw new Error();
     } catch { throw new Error("Cookie 域名无效"); }
-    if (value.partitionKey) {
+    const partitionKey = value.partitionKey;
+    if (partitionKey !== undefined) {
       try {
-        const partition = new URL(value.partitionKey.topLevelSite);
-        if (!["http:", "https:"].includes(partition.protocol) || partition.username || partition.password || (value.partitionKey.hasCrossSiteAncestor !== undefined && typeof value.partitionKey.hasCrossSiteAncestor !== "boolean")) throw new Error();
+        const {topLevelSite, hasCrossSiteAncestor} = partitionKey;
+        if (typeof topLevelSite !== "string" || (hasCrossSiteAncestor !== undefined && typeof hasCrossSiteAncestor !== "boolean")) throw new Error();
+        const partition = new URL(topLevelSite);
+        // Chrome also serializes internal pages, extension frames, and local files.
+        const supported = ["http:", "https:", "file:"].includes(partition.protocol) ||
+          (partition.protocol === "chrome:" && Boolean(partition.hostname) && !partition.port) ||
+          (partition.protocol === "chrome-extension:" && /^[a-p]{32}$/.test(partition.hostname) && !partition.port);
+        if (!supported || partition.username || partition.password) throw new Error();
       } catch { throw new Error("分区 Cookie 属性无效"); }
     }
     const details = {url: url.origin + value.path, name: value.name, value: value.value, path: value.path, secure: value.secure, httpOnly: value.httpOnly, sameSite: value.sameSite};
     if (!value.hostOnly) details.domain = value.domain;
     if (!value.session) details.expirationDate = value.expirationDate;
-    if (value.partitionKey) details.partitionKey = {topLevelSite: value.partitionKey.topLevelSite, ...(value.partitionKey.hasCrossSiteAncestor !== undefined ? {hasCrossSiteAncestor: value.partitionKey.hasCrossSiteAncestor} : {})};
+    if (partitionKey !== undefined) {
+      const {topLevelSite, hasCrossSiteAncestor} = partitionKey;
+      details.partitionKey = {topLevelSite, ...(hasCrossSiteAncestor !== undefined ? {hasCrossSiteAncestor} : {})};
+    }
     return {details, expired: !value.session && value.expirationDate <= now};
   }
 

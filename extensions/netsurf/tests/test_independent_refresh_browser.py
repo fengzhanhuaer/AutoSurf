@@ -61,7 +61,7 @@ async def test_failed_signin_refreshes_stats_without_retrying_submission(tmp_pat
             }""", site_id)
             assert len(requests) == count
             dashboard = await context.new_page()
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             suffix = "" if site_id == "piggo" else "-" + site_id
             await expect(dashboard.locator(f'[id="site-status{suffix}"]')).to_have_text("签到失败")
             await expect(dashboard.locator(f'[id="refresh-status{suffix}"]')).to_have_text("已刷新")

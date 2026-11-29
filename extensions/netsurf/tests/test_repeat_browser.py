@@ -59,14 +59,14 @@ async def test_terminal_failure_does_not_reopen_pages_after_auto_alarm_or_restar
             assert "netsurf-verify:ubits.club" not in alarms
             for iteration in range(3):
                 dashboard = await context.new_page()
-                await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#overview")
+                await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
                 await worker.evaluate("async () => await actionQueue")
                 await dashboard.wait_for_timeout(250)
                 assert len(requests) == request_count
                 assert len(context.pages) == page_count + 1
                 await dashboard.close()
             dashboard = await context.new_page()
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#overview")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             await worker.evaluate("async () => await actionQueue")
             await dashboard.wait_for_function("() => document.querySelector('button[id=\"refresh-ubits.club\"]')?.disabled===false")
             await dashboard.locator('button[id="refresh-ubits.club"]').click()

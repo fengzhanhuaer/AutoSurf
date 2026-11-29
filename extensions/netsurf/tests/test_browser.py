@@ -45,7 +45,7 @@ async def test_dashboard_daily_signin_and_refresh_summary(tmp_path):
                     }
                 };
             """)
-            await page.goto("http://netsurf.test/dashboard.html")
+            await page.goto("http://netsurf.test/dashboard.html#maintenance")
             await expect(page.locator("#enabled-count")).to_have_text("59")
             await expect(page.locator("#completed-count")).to_have_text("35 / 41")
             await expect(page.locator("#refresh-count")).to_have_text("18 / 59")
@@ -54,7 +54,7 @@ async def test_dashboard_daily_signin_and_refresh_summary(tmp_path):
             assert await page.locator('#overview-body .status-badge', has_text="已刷新").count() == 18
             for width in [1440, 390]:
                 await page.set_viewport_size({"width": width, "height": 900})
-                bounds = await page.locator("#view-overview .panel-heading").evaluate("""heading => {
+                bounds = await page.locator("#view-maintenance .panel-heading").evaluate("""heading => {
                     const bounds = heading.getBoundingClientRect();
                     const summary = heading.lastElementChild.getBoundingClientRect();
                     return {left: summary.left, right: summary.right, panelRight: bounds.right, width: innerWidth, overflow: document.documentElement.scrollWidth > innerWidth};
@@ -122,7 +122,7 @@ async def test_zhimeng_refresh_then_signin_updates_electricity_and_completion(tm
             await site_page.goto("https://zmpt.cc/index.php")
             dashboard = await context.new_page()
             dashboard.on("pageerror", lambda error: errors.append(str(error)))
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             await expect(dashboard.locator('[id="row-zmpt.cc"]')).to_be_visible()
             await dashboard.locator('[id="refresh-zmpt.cc"]').click()
             await expect(dashboard.locator('[id="refresh-zmpt.cc"]')).to_be_enabled(timeout=15000)
@@ -186,7 +186,7 @@ async def test_single_site_signin_opens_and_closes_its_background_page(tmp_path)
             }""")
             dashboard = await context.new_page()
             dashboard.on("pageerror", lambda error: errors.append(str(error)))
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             await expect(dashboard.locator('[id="site-status-audiences.me"]')).to_have_text("未打开")
             pages = set(context.pages)
             await dashboard.locator('[id="run-audiences.me"]').click()
@@ -254,7 +254,7 @@ async def test_shared_schedule_and_independent_sites_in_chromium(tmp_path):
             await expect(dashboard.locator("#site-toggle-status")).to_have_text("Audiences 已启用")
             registered = await worker.evaluate("async () => await chrome.scripting.getRegisteredContentScripts({ids: ['netsurf-pt']})")
             assert set(registered[0]["matches"]) == {"https://audiences.me/*", "https://www.audiences.me/*"}
-            await dashboard.locator('#secondary-nav a[href="#overview"]').click()
+            await dashboard.locator('#secondary-nav a[href="#maintenance"]').click()
             await dashboard.locator("#inspect").click()
             await expect(dashboard.locator("#overview-body tr")).to_have_count(2)
             await expect(dashboard.locator("#inspect")).to_be_enabled(timeout=20000)
@@ -274,11 +274,11 @@ async def test_shared_schedule_and_independent_sites_in_chromium(tmp_path):
             assert "verifiedDay:audiences.me" in stored
             assert not stored.get("verifiedDay")
             assert stored["scheduleConfig"]["timeout"] == 15
-            await dashboard.locator('#secondary-nav a[href="#sites"]').click()
+            await dashboard.locator('#secondary-nav a[href="#site-settings"]').click()
             await dashboard.locator('[id="enabled-audiences.me"]').uncheck()
             await expect(dashboard.locator("#site-toggle-status")).to_have_text("Audiences 已停用")
             assert await worker.evaluate("async () => (await chrome.scripting.getRegisteredContentScripts({ids: ['netsurf-pt']})).length") == 0
-            await dashboard.locator('#secondary-nav a[href="#overview"]').click()
+            await dashboard.locator('#secondary-nav a[href="#maintenance"]').click()
             await expect(dashboard.locator("#overview-body tr")).to_have_count(1)
             assert errors == []
         finally:
@@ -335,7 +335,7 @@ async def test_switch_clicks_save_during_slow_initial_inspection(tmp_path):
             await dashboard.locator("#auto").click()
             await expect(dashboard.locator("#settings-status")).to_have_text("已保存：自动签到已关闭")
             await dashboard.locator('[data-group="pt"]').click()
-            await dashboard.locator('#secondary-nav a[href="#sites"]').click()
+            await dashboard.locator('#secondary-nav a[href="#site-settings"]').click()
             await expect(dashboard.locator("#site-enabled")).to_be_enabled()
             await dashboard.locator("#site-enabled").click()
             await expect(dashboard.locator("#site-toggle-status")).to_have_text("PigGo 已停用")
@@ -382,6 +382,17 @@ async def test_cookie_backup_restore_with_pregranted_permission(tmp_path):
                 {"name": "local", "value": "http-only", "url": "http://localhost/", "httpOnly": False, "secure": False, "sameSite": "Lax"},
             ])
             await worker.evaluate("async () => await chrome.cookies.set({url: 'https://cdn.ordinary.test/', name: 'partitioned', value: 'partition-fixture', secure: true, httpOnly: true, sameSite: 'no_restriction', partitionKey: {topLevelSite: 'https://parent.test', hasCrossSiteAncestor: true}})")
+            non_web_partitions = {
+                "extension-partition": worker.url.rsplit("/", 1)[0],
+                "chrome-partition": "chrome://new-tab-page",
+                "file-partition": "file://",
+            }
+            for name, top_level_site in non_web_partitions.items():
+                saved = await worker.evaluate("""async ([name, topLevelSite]) => chrome.cookies.set({
+                    url: 'https://cdn.ordinary.test/', name, value: 'synthetic', secure: true,
+                    partitionKey: {topLevelSite, hasCrossSiteAncestor: true}
+                })""", [name, top_level_site])
+                assert saved["partitionKey"]["topLevelSite"] == top_level_site
             dashboard = context.pages[0]
             await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#automation")
             await expect(dashboard.locator("#backup")).to_be_enabled()
@@ -391,11 +402,13 @@ async def test_cookie_backup_restore_with_pregranted_permission(tmp_path):
             file_path = await download.path()
             document = json.loads(Path(file_path).read_text(encoding="utf-8"))
             assert document["format"] == "netsurf-backup"
-            assert len(document["cookies"]) == 4
+            assert len(document["cookies"]) == 7
             by_name = {cookie["name"]: cookie for cookie in document["cookies"]}
             assert by_name["netsurf-fixture"]["httpOnly"] is True
             assert by_name["netsurf-fixture"]["value"] == "fixture-only"
             assert by_name["partitioned"]["partitionKey"]["topLevelSite"] == "https://parent.test"
+            for name, top_level_site in non_web_partitions.items():
+                assert by_name[name]["partitionKey"]["topLevelSite"] == top_level_site
             assert by_name["ordinary"]["domain"] == ".ordinary.test"
             assert by_name["local"]["secure"] is False
             assert document["cookieScope"] == "all-sites"
@@ -405,9 +418,9 @@ async def test_cookie_backup_restore_with_pregranted_permission(tmp_path):
             document["settings"]["sites"]["piggo"]["enabled"] = False
             document["settings"]["scheduleConfig"]["timeout"] = 45
             await dashboard.locator("#restore-file").set_input_files({"name": "fixture-backup.json", "mimeType": "application/json", "buffer": json.dumps(document).encode()})
-            await expect(dashboard.locator("#backup-status")).to_contain_text("还原完成：4 条 Cookie 已恢复")
+            await expect(dashboard.locator("#backup-status")).to_contain_text("还原完成：7 条 Cookie 已恢复")
             restored_all = await worker.evaluate("async () => await chrome.cookies.getAll({partitionKey: {}})")
-            assert len(restored_all) == 4
+            assert len(restored_all) == 7
             for original in document["cookies"]:
                 restored_cookie = next(cookie for cookie in restored_all if cookie["name"] == original["name"])
                 for field in ["domain", "path", "value", "secure", "httpOnly", "sameSite", "hostOnly", "session", "partitionKey"]:
@@ -418,7 +431,7 @@ async def test_cookie_backup_restore_with_pregranted_permission(tmp_path):
             assert restored[0]["sameSite"] == "Lax"
             await dashboard.locator('[data-group="pt"]').click()
             await expect(dashboard.locator("#piggo-row")).to_be_hidden()
-            await dashboard.locator('#secondary-nav a[href="#sites"]').click()
+            await dashboard.locator('#secondary-nav a[href="#site-settings"]').click()
             await expect(dashboard.locator("#timeout")).to_have_value("45")
             await dashboard.locator('[data-group="settings"]').click()
             invalid = {**document, "version": 99}
@@ -517,7 +530,7 @@ async def test_haitang_two_stage_form_is_submitted_once(tmp_path, captcha, forei
             await original.goto("https://www.htpt.cc/messages.php")
             dashboard = await context.new_page()
             dashboard.on("pageerror", lambda error: errors.append(str(error)))
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             button = dashboard.locator('[id="run-htpt.cc"]')
             await expect(button).to_be_enabled(timeout=15000)
             requests.clear()
@@ -572,7 +585,7 @@ async def test_piggo_native_navigation_does_not_repeat_or_hide_verification(tmp_
             original.on("pageerror", lambda error: errors.append(str(error)))
             await original.goto("https://piggo.me/index.php")
             dashboard = await context.new_page()
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             button = dashboard.locator("#run")
             await expect(button).to_be_enabled(timeout=15000)
             await button.click()
@@ -621,7 +634,7 @@ async def test_confirmed_completion_survives_closed_result_page_and_restart(tmp_
             }""", site_id)
             dashboard = await context.new_page()
             dashboard.on("pageerror", lambda error: errors.append(str(error)))
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#overview")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             status = dashboard.locator(f'[id="site-status-{site_id}"]')
             await expect(status).to_have_text("已完成")
             await expect(dashboard.locator("#completed-count")).to_have_text("1 / 1")

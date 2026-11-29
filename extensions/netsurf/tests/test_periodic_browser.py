@@ -102,9 +102,9 @@ async def test_daily_navigation_switches_and_signin(tmp_path, site_id, outcome):
             dashboard.on("pageerror", lambda error: errors.append(str(error)))
             extension_id = worker.url.split("/")[2]
             await dashboard.goto(f"chrome-extension://{extension_id}/dashboard.html")
-            assert await dashboard.title() == "NetSurf · PT站点"
+            assert await dashboard.title() == "NetSurf"
             nav = dashboard.locator('.sidebar nav .nav-link')
-            assert await nav.all_text_contents() == ["PT站点", "定时任务", "设置"]
+            assert await nav.all_text_contents() == ["Dashboard", "PT站点", "定时任务", "设置"]
             await dashboard.get_by_role("link", name="定时任务", exact=True).click()
             await expect(dashboard.locator("#page-title")).to_have_text("概览")
             await expect(dashboard.locator("#secondary-nav a")).to_have_text(["概览", "设置"])
@@ -316,7 +316,7 @@ async def test_daily_bulk_execution(tmp_path, mode):
                 });
             })()""".replace("MODE", json.dumps(mode), 1))
             await page.goto("http://netsurf.test/dashboard.html#periodic")
-            assert await page.title() == "NetSurf · PT站点"
+            assert await page.title() == "NetSurf"
             await expect(page.locator("#view-periodic")).to_be_visible()
             assert await page.locator('#view-periodic button').all_text_contents() == ["一键执行", "打开", "执行", "打开", "执行"]
             bulk = page.get_by_role("button", name="一键执行", exact=True)

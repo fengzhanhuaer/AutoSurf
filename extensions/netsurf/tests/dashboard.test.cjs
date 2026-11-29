@@ -34,6 +34,7 @@ function harness(reply = async () => ({status: "ready", message: "可以尝试�
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "catalog.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "site-rules.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "sites.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "periodic.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "dashboard.js"), "utf8"), context);
   return {
     elements, requests,
@@ -94,9 +95,13 @@ test("sign-in and refresh retry failures are displayed independently", async () 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(runtime.elements.get("signin-failure-count").textContent, "3");
   assert.equal(runtime.elements.get("refresh-failure-count").textContent, "1");
+  assert.equal(runtime.elements.get("summary-signin-failures").textContent, "3");
+  assert.equal(runtime.elements.get("summary-refresh-failures").textContent, "1");
   runtime.changes({schedule: {day, attempts: 4, failures: 4}, refreshSchedule: {day, attempts: 3, failures: 2}});
   assert.equal(runtime.elements.get("signin-failure-count").textContent, "4");
   assert.equal(runtime.elements.get("refresh-failure-count").textContent, "2");
+  assert.equal(runtime.elements.get("summary-signin-failures").textContent, "4");
+  assert.equal(runtime.elements.get("summary-refresh-failures").textContent, "2");
 });
 
 test("clicking shows progress immediately and cannot be overwritten by initial storage", async () => {
@@ -152,6 +157,22 @@ test("failed refresh keeps the last successful profile update time visible", () 
   runtime.changed({status: "error", time: "2026-10-15T02:00:00.000Z", profileTime, profile: {level: "Insane User", uploaded: "4.087 TiB"}});
   assert.equal(runtime.elements.get("profile-level").textContent, "Insane User");
   assert.equal(runtime.elements.get("checked").textContent, new Date(profileTime).toLocaleString("zh-CN", {month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}));
+});
+
+test("PigGo lock has a clear action and leaves confirmed sign-in visible", async () => {
+  const runtime = harness(async () => ({opened: true}));
+  await new Promise(resolve => setImmediate(resolve));
+  const time = new Date().toISOString();
+  const signinState = {status: "already_done", verified: true, time};
+  runtime.changed({signinState, refreshState: {status: "error", requiresUnlock: true, message: "请在原站解锁", time}});
+  assert.equal(runtime.elements.get("site-status").textContent, "已完成");
+  assert.equal(runtime.elements.get("refresh-status").textContent, "需解锁");
+  assert.equal(runtime.elements.get("open").textContent, "去解锁");
+  await runtime.click("open");
+  assert.equal(runtime.requests.at(-1).unlock, true);
+  runtime.changed({signinState, refreshState: {status: "success", time}, profile: {bonus: "123"}});
+  assert.equal(runtime.elements.get("refresh-status").textContent, "已刷新");
+  assert.equal(runtime.elements.get("open").textContent, "打开");
 });
 
 test("only running confirmation is pending and a terminal confirmation failure is explicit", () => {
@@ -392,10 +413,60 @@ test("a per-site diagnostic retry requests background inspection without signing
   assert.deepEqual(JSON.parse(JSON.stringify(runtime.requests.at(-1))), {type: "inspect", siteId: "piggo", background: true});
 });
 
-test("PT navigation contains exactly overview and site management", () => {
+test("PT navigation places resource search immediately after overview", () => {
   const runtime = harness();
   const links = runtime.elements.get("secondary-nav").children;
-  assert.deepEqual(links.map(link => link.textContent), ["概览", "站点管理"]);
+  assert.deepEqual(links.map(link => link.textContent), ["概览", "资源搜索", "站点维护", "站点设置"]);
+  assert.deepEqual(links.map(link => link.href), ["#overview", "#resources", "#maintenance", "#site-settings"]);
+});
+
+test("default and unknown URLs open the overall Dashboard, retaining PT deep links", () => {
+  const runtime = harness();
+  for (const hash of ["", "#dashboard", "#missing"]) {
+    runtime.evaluate(`window.location.hash=${JSON.stringify(hash)};navigate()`);
+    assert.equal(runtime.elements.get("view-dashboard").hidden, false);
+    assert.equal(runtime.elements.get("view-overview").hidden, true);
+    assert.equal(runtime.elements.get("page-title").textContent, "Dashboard");
+    assert.equal(runtime.elements.get("run-all").hidden, true);
+  }
+  runtime.evaluate("window.location.hash='#resources';navigate()");
+  assert.equal(runtime.elements.get("view-resources").hidden, false);
+  assert.equal(runtime.elements.get("view-dashboard").hidden, true);
+});
+
+test("home reuses independent PT totals and counts only enabled daily jobs completed today", async () => {
+  const sites = require("../sites.js");
+  const runtime = harness(async () => ({results: {}}), {
+    periodicTasks: {nodeseek: {enabled: true}, invitesfun: {enabled: false}},
+    periodicState: {nodeseek: {completedDay: "2000-1-1", lastResult: {status: "success"}}, invitesfun: {completedDay: sites.day()}},
+    schedule: {day: sites.day(), failures: 2}, refreshSchedule: {day: sites.day(), failures: 1}
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(runtime.elements.get("home-periodic").textContent, "0 / 1");
+  assert.equal(runtime.elements.get("home-periodic-summary").textContent, "已启用 1 / 2 个任务");
+  for (const [target, source] of [["home-signin", "summary-signin"], ["home-refresh", "summary-refresh"], ["home-sites", "summary-enabled"]]) assert.equal(runtime.elements.get(target).textContent, runtime.elements.get(source).textContent);
+  assert.equal(runtime.elements.get("home-signin-failures").textContent, "2");
+  assert.equal(runtime.elements.get("home-refresh-failures").textContent, "1");
+  runtime.changes({periodicState: {nodeseek: {completedDay: sites.day()}}});
+  assert.equal(runtime.elements.get("home-periodic").textContent, "1 / 1");
+  runtime.changes({periodicTasks: {nodeseek: {enabled: false}}});
+  assert.equal(runtime.elements.get("home-periodic").textContent, "0 / 0");
+});
+
+test("PT pages separate summary, maintenance actions and settings and retain the old settings URL", () => {
+  const runtime = harness();
+  assert.equal(runtime.elements.get("view-overview").hidden, false);
+  assert.equal(runtime.elements.get("view-maintenance").hidden, true);
+  assert.equal(runtime.elements.get("inspect").hidden, true);
+  runtime.evaluate("window.location.hash='#maintenance';navigate()");
+  assert.equal(runtime.elements.get("view-overview").hidden, true);
+  assert.equal(runtime.elements.get("view-maintenance").hidden, false);
+  assert.equal(runtime.elements.get("run-all").hidden, false);
+  runtime.evaluate("window.location.hash='#sites';navigate()");
+  assert.equal(runtime.elements.get("page-title").textContent, "站点设置");
+  assert.equal(runtime.elements.get("view-site-settings").hidden, false);
+  assert.equal(runtime.elements.get("view-maintenance").hidden, true);
+  assert.equal(runtime.elements.get("feedback-region").hidden, true);
 });
 
 test("background observations cannot overwrite unsaved site settings", async () => {

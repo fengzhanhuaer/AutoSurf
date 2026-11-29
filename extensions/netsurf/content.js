@@ -1,6 +1,6 @@
 (() => {
   const version = chrome.runtime.getManifest().version;
-  const contentRevision = "2026-11-29-hdarea-profile-v111-2";
+  const contentRevision = "2026-11-29-piggo-credentials-v116";
   const suppressAuto = globalThis.NetSurfReadOnlyInjection === true;
   delete globalThis.NetSurfReadOnlyInjection;
   if (globalThis.NetSurfContentStarted === contentRevision) return;
@@ -353,7 +353,13 @@
     return pending;
   }
 
-  async function browserLogin(attemptId, timeoutMs) {
+  function fillLoginInput(input, value) {
+    input.value = value;
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+    input.dispatchEvent(new Event("change", {bubbles: true}));
+  }
+
+  async function browserLogin(attemptId, timeoutMs, useSavedCredential) {
     if (!site || !globalThis.NetSurfRules?.get(location.origin)?.browserLogin) return {status: "login_required"};
     if (loginSubmitted) return {status: "login_required", message: "已尝试登录一次，请在网页确认结果"};
     const deadline = Date.now() + Math.max(0, Math.min(Number(timeoutMs) || 0, 8000));
@@ -363,27 +369,59 @@
       if (inspection.status !== "login_required") return {status: "login_required", message: "登录页面已变化，请重新检查账号状态"};
       const login = piggo.browserLoginForm(document, location.href);
       if (login?.manual) return {status: "manual_required", message: "PigGo 登录需要验证码或额外验证，请在网页中处理"};
-      if (login?.filled && login.valid) {
+      const exactPage = location.href === `${location.origin}${location.pathname}`;
+      if (login && (useSavedCredential ? exactPage : login.filled && login.valid)) {
+        const loginURL = location.href;
         const permit = await chrome.runtime.sendMessage({type: "browser-login-permit", attemptId});
-        if (!permit?.accepted) return {status: "login_required", message: "登录许可已失效，请重新检查"};
+        if (!permit?.accepted) {
+          const reasons = {
+            page: "PigGo 登录页面已变化，请打开原站后刷新",
+            deadline: "PigGo 页面加载后解锁时间已用完，请增加站点超时时间后刷新",
+            settings: "PigGo 站点配置或访问权限已变化，请检查站点设置",
+            credential: "PigGo 已保存的密码已更新或无法读取，请重新保存密码后刷新"
+          };
+          return {status: "login_required", message: reasons[permit?.reason] || "登录许可已失效，请重新检查"};
+        }
         const key = globalThis.NetSurfSites.key("browserLoginAttempt", site.id);
         const settings = await chrome.storage.local.get(["sites", "autoEnabled", key]);
         const attempt = settings[key];
         if (attempt?.attemptId !== attemptId || attempt.phase !== "submitted" || settings.sites?.[site.id]?.enabled === false || attempt.automatic && !settings.autoEnabled) return {status: "login_required", message: "登录设置已变化，请重新检查"};
+        const sameForm = current => location.href === loginURL && current && !current.manual &&
+          current.form === login.form && current.control === login.control && current.password === login.password && current.username === login.username;
         const current = piggo.browserLoginForm(document, location.href);
-        if (Date.now() >= deadline || piggo.inspect(document, location.href).status !== "login_required" || !current?.filled || !current.valid || current.manual || current.form !== login.form || current.control !== login.control) return {status: "login_required", message: "登录表单已变化，请在网页中处理"};
+        if (Date.now() >= deadline || piggo.inspect(document, location.href).status !== "login_required" || !sameForm(current)) return {status: "login_required", message: "登录表单已变化，请在网页中处理"};
+        const credential = permit.credential;
+        if (useSavedCredential && (!credential?.password || !current.locked && !credential.username)) return {status: "login_required", message: "已保存的登录信息不可用，请在站点设置检查"};
+        if (credential && current.locked && credential.username && current.username.value.trim().toLowerCase() !== credential.username.toLowerCase()) {
+          return {status: "login_required", message: "PigGo 锁定页账号与已保存的用户名不同，请在原站解锁"};
+        }
         loginSubmitted = true;
         if (current.locked) {
           // StepUp uses a Vue submit handler and defaults to GET in its markup.
           // Let the official handler run, but never allow a native GET fallback.
-          current.form.addEventListener('submit', event => event.preventDefault(), {capture: true, once: true});
+          current.form.addEventListener('submit', event => event.preventDefault(), {capture: true});
+        }
+        if (credential) {
+          if (!current.locked) fillLoginInput(current.username, credential.username);
+          if (!sameForm(piggo.browserLoginForm(document, location.href))) return {status: "login_required", message: "登录表单已变化，请在网页中处理"};
+          fillLoginInput(current.password, credential.password);
+        } else if (current.locked) {
           current.password.dispatchEvent(new Event('input', {bubbles: true}));
           current.password.dispatchEvent(new Event('change', {bubbles: true}));
+        }
+        const ready = piggo.browserLoginForm(document, location.href);
+        if (Date.now() >= deadline || !sameForm(ready) || !ready.filled || !ready.valid) {
+          if (credential && current.password.value === credential.password) current.password.value = "";
+          return {status: "login_required", message: "表单无法提交，请在网页中处理"};
         }
         current.control.click();
         return {status: "login_submitted"};
       }
       await new Promise(resolve => setTimeout(resolve, Math.min(200, Math.max(1, deadline - Date.now()))));
+    }
+    if (useSavedCredential) return {status: "login_required", message: "未找到可安全提交的 PigGo 登录表单，请在原站处理"};
+    if (location.pathname === "/locked") {
+      return {...piggo.result("login_required", location.href), message: "PigGo 页面已锁定，Chrome 未提供可提交的自动填充，请在原站解锁后刷新"};
     }
     return {status: "login_required", message: "未取得可用的 Chrome 自动填充登录表单，请打开 PigGo 完成登录"};
   }
@@ -399,7 +437,7 @@
       const status = globalThis.NetSurfRules?.get(location.origin)?.renderedHome && ["success", "already_done"].includes(inspection.status) ? "pending" : inspection.status;
       respond({...piggo.result(status, location.href), ...(inspection.pageUnavailable ? {pageUnavailable: true} : {}), ...(inspection.challengePending ? {challengePending: true} : {}), ...(inspection.message ? {message: inspection.message} : {}), ...(status === "login_required" && piggo.browserLoginPath?.(document, location.href) ? {browserLoginPath: piggo.browserLoginPath(document, location.href)} : {}), contentVersion: version, contentRevision, pageReady: document.readyState !== "loading", hasProfile: Object.values(piggo.profile(document)).some(Boolean), ...(globalThis.NetSurfRules?.get(location.origin)?.renderedHome ? {canReadRenderedHome: Boolean(document.querySelector('button.usermenu__trigger'))} : {})});
     } else if (message.type === "netsurf-browser-login") {
-      if (!loginTask) loginTask = browserLogin(message.attemptId, message.timeoutMs).finally(() => { loginTask = null; });
+      if (!loginTask) loginTask = browserLogin(message.attemptId, message.timeoutMs, message.useSavedCredential === true).finally(() => { loginTask = null; });
       loginTask.then(respond).catch(() => respond({status: "login_required", message: "登录操作未确认，请在网页中处理"}));
       return true;
     } else if (message.type === "netsurf-signin") {

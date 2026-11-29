@@ -69,7 +69,7 @@ async def test_opencd_iframe_local_ocr(tmp_path, outcome):
             await site_page.goto("https://open.cd/")
             await site_page.evaluate("window.userMarker='keep'")
             dashboard = await context.new_page()
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#overview")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             button = dashboard.locator('[id="run-open.cd"]')
             await expect(button).to_be_enabled(timeout=15000)
             await button.click()

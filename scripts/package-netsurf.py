@@ -10,14 +10,15 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 RUNTIME_FILES = (
     "README.md", "manifest.json", "background.js", "backup.js", "captcha-background.js",
-    "catalog.js", "content.js", "dashboard.css", "dashboard.html", "dashboard.js",
+    "catalog.js", "content.js", "credential-store.js", "dashboard.css", "dashboard.html", "dashboard.js",
     "freefarm.js", "hdsky.js", "ocr-core.js", "ocr.html", "ocr.js", "opencd.js",
     "periodic-background.js", "periodic-dashboard.js", "periodic.js", "piggo.js",
-    "profile-api.js", "pt52.js", "ptsbao.js", "site-rules.js", "sites.js", "zhuque-observer.js",
+    "profile-api.js", "pt52.js", "ptsbao.js", "resource-search.js", "resource-search-dashboard.js", "site-rules.js", "sites.js", "zhuque-observer.js",
     "vendor/ocr/LICENSE-ddddocr", "vendor/ocr/LICENSE-onnxruntime", "vendor/ocr/README.md",
     "vendor/ocr/ThirdPartyNotices.txt", "vendor/ocr/charset.json", "vendor/ocr/common_old.onnx",
     "vendor/ocr/ort-wasm-simd-threaded.mjs", "vendor/ocr/ort-wasm-simd-threaded.wasm",
     "vendor/ocr/ort.wasm.min.js",
+    "webdav-backup.js", "webdav-dashboard.js",
 )
 
 

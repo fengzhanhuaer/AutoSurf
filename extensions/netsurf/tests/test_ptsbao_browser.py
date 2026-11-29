@@ -11,7 +11,7 @@ from test_captcha_browser import sample
 
 HOME = '<meta charset="utf-8"><div id="info_block">用户等级: Power User 魔力值: 123 上传量: 1 TB 下载量: 1 GB</div><a href="attendance.php">[签到得魔力]</a>'
 FORM = '''<meta charset="utf-8"><form action="attendance.php" method="post">
-<img src="image.php?action=regimage&amp;imagehash=fixture-token&amp;secret=">
+<img width="260" height="64" src="image.php?action=regimage&amp;imagehash=fixture-token&amp;secret=">
 <input name="imagestring"><input type="hidden" name="imagehash" value="fixture-token">
 <input type="submit" value="立即签到"></form>'''
 
@@ -65,14 +65,14 @@ async def test_ptsbao_uses_local_ocr_and_submits_one_form(tmp_path, outcome):
             original = context.pages[0]
             await original.evaluate("window.userMarker='keep'")
             dashboard = await context.new_page()
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#overview")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             button = dashboard.locator('[id="run-ptsbao.club"]')
             await expect(button).to_be_enabled(timeout=15000)
             await button.click()
             await expect(button).to_be_enabled(timeout=35000)
             state = await worker.evaluate("async () => await readState('ptsbao.club')")
             if outcome == "success":
-                assert state["lastResult"]["status"] in ("success", "already_done"), await worker.evaluate("ocrTrace")
+                assert state["lastResult"]["status"] in ("success", "already_done"), (state["lastResult"], entries, await worker.evaluate("ocrTrace"))
                 assert state.get("verifiedDay")
                 assert state["operation"]["phase"] == "submitted"
                 assert state["operation"]["awaitingConfirmation"] is False

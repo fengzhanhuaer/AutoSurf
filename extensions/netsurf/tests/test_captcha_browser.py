@@ -119,7 +119,7 @@ async def test_hdsky_local_ocr_signin(tmp_path, outcome):
             await site_page.evaluate("window.userMarker = 'keep'")
             dashboard = await context.new_page()
             dashboard.on("pageerror", lambda error: errors.append(str(error)))
-            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#overview")
+            await dashboard.goto(f"chrome-extension://{worker.url.split('/')[2]}/dashboard.html#maintenance")
             button = dashboard.locator('[id="run-hdsky.me"]')
             await expect(button).to_be_enabled(timeout=15000)
             await button.click()

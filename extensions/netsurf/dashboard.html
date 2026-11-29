@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NetSurf · PT站点</title>
+  <title>NetSurf</title>
   <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="#overview" aria-label="NetSurf 概览"><span class="brand-mark" aria-hidden="true">N</span><strong>NetSurf</strong></a>
+    <a class="brand" href="#dashboard" aria-label="NetSurf 首页"><span class="brand-mark" aria-hidden="true">N</span><strong>NetSurf</strong></a>
     <nav aria-label="一级导航">
-      <a class="nav-link" data-group="pt" href="#overview" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>PT站点</a>
+      <a class="nav-link" data-group="dashboard" href="#dashboard" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>Dashboard</a>
+      <a class="nav-link" data-group="pt" href="#overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>PT站点</a>
       <a class="nav-link" data-group="periodic" href="#periodic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>定时任务</a>
       <a class="nav-link" data-group="settings" href="#automation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>设置</a>
     </nav>
@@ -19,15 +20,47 @@
   <div class="workspace">
     <header class="topbar"><nav id="secondary-nav" aria-label="二级菜单"></nav><span id="date"></span></header>
     <main>
-      <div class="section-heading"><div><h1 id="page-title">概览</h1><p id="page-description">已启用站点的签到状态与账号数据。</p></div><div class="heading-actions"><button id="inspect" class="button secondary">刷新数据</button><button id="run-all" class="button primary">一键签到</button></div></div>
-      <section id="view-overview" class="panel" aria-label="站点概览">
+      <div class="section-heading"><div><h1 id="page-title">概览</h1><p id="page-description">查看 PT 站点、今日签到与资料刷新统计。</p></div><div class="heading-actions"><button id="inspect" class="button secondary" hidden>刷新数据</button><button id="run-all" class="button primary" hidden>一键签到</button></div></div>
+      <section id="view-dashboard" aria-label="插件首页">
+        <div class="metrics pt-summary">
+          <article class="metric"><span>已启用 PT 站点</span><strong id="home-sites">—</strong><small>查看与管理全部 PT 站点</small></article>
+          <article class="metric"><span>今日签到</span><strong id="home-signin">—</strong><small>失败 <span id="home-signin-failures">0</span> 次</small></article>
+          <article class="metric"><span>今日刷新</span><strong id="home-refresh">—</strong><small>失败 <span id="home-refresh-failures">0</span> 次</small></article>
+          <article class="metric"><span>今日定时任务</span><strong id="home-periodic">—</strong><small id="home-periodic-summary">读取任务…</small></article>
+        </div>
+        <div class="home-grid">
+          <article class="panel home-panel"><div class="panel-heading"><h2>PT 站点</h2><a href="#overview">查看概览 →</a></div><dl class="home-details"><div><dt>自动任务</dt><dd id="home-auto">—</dd></div><div><dt>每日计划</dt><dd id="home-schedule">—</dd></div><div><dt>仅刷新或无需签到</dt><dd id="home-refresh-only">—</dd></div></dl><div class="home-actions"><a class="button primary" href="#maintenance">站点维护</a><a class="button secondary" href="#site-settings">站点设置</a></div></article>
+          <article class="panel home-panel"><div class="panel-heading"><h2>定时任务</h2><a href="#periodic">查看任务 →</a></div><div id="home-task-list" class="home-task-list"></div><div class="home-actions"><a class="button secondary" href="#periodic-settings">任务设置</a></div></article>
+        </div>
+        <div class="panel overview-guide"><div><h2>资源搜索</h2><p>使用当前浏览器登录，在多个 PT 站点查找资源并汇总结果。</p></div><a class="button primary" href="#resources">搜索资源</a></div>
+        <p id="home-feedback" class="settings-status" role="status"></p>
+      </section>
+      <section id="view-overview" aria-label="PT站点概览" hidden>
+        <div class="metrics pt-summary">
+          <article class="metric"><span>已启用站点</span><strong id="summary-enabled">—</strong><small>其中 <span id="summary-refresh-only">—</span> 个站点仅刷新或无需签到</small></article>
+          <article class="metric"><span>今日签到</span><strong id="summary-signin">—</strong><small>今日签到失败 <span id="summary-signin-failures">0</span> 次</small></article>
+          <article class="metric"><span>今日刷新</span><strong id="summary-refresh">—</strong><small>今日刷新失败 <span id="summary-refresh-failures">0</span> 次</small></article>
+          <article class="metric"><span>自动任务</span><strong id="summary-auto">—</strong><small id="summary-schedule">读取计划…</small></article>
+        </div>
+        <div class="panel overview-guide"><div><h2>站点日常维护</h2><p>查看每个站点的签到、刷新和账号数据，处理需要关注的结果。</p></div><a class="button primary" href="#maintenance">进入站点维护</a></div>
+        <div class="panel overview-guide"><div><h2>站点与执行计划</h2><p>管理站点启用、仅刷新，以及共用的开始时间和重试设置。</p></div><a class="button secondary" href="#site-settings">进入站点设置</a></div>
+      </section>
+      <section id="view-resources" aria-label="资源搜索" hidden>
+        <div class="panel search-panel">
+          <form id="resource-search-form"><label for="resource-keyword">搜索关键词</label><div class="search-input-row"><input id="resource-keyword" type="search" maxlength="160" required placeholder="输入资源名称或 IMDb 编号"><button id="resource-submit" class="button primary" type="submit">搜索</button><button id="resource-cancel" class="button secondary" type="button" hidden>停止</button></div></form>
+          <details class="search-site-picker"><summary>选择站点 <span id="resource-selection-count"></span></summary><div class="search-picker-actions"><button id="resource-select-all" class="button secondary" type="button">全选</button><button id="resource-select-none" class="button secondary" type="button">清空</button></div><div id="resource-site-list" class="search-site-list"></div><p id="resource-unsupported" class="setting-note"></p></details>
+          <p id="resource-progress" role="status" aria-live="polite">输入关键词后搜索已选站点；汇总各站第一页结果。</p><div id="resource-site-statuses" class="search-site-statuses"></div>
+        </div>
+        <div class="panel search-results"><div class="panel-heading"><h2>搜索结果</h2><span id="resource-result-count">0 条</span><label class="result-filter" for="resource-filter">筛选<input id="resource-filter" type="search" placeholder="在结果中筛选"></label></div><div class="records-scroll"><table class="records-table resource-table"><thead><tr><th scope="col"><button class="table-sort" data-resource-sort="siteName" type="button">站点</button></th><th scope="col"><button class="table-sort" data-resource-sort="title" type="button">资源名称</button></th><th scope="col"><button class="table-sort" data-resource-sort="sizeBytes" type="button">大小</button></th><th scope="col"><button class="table-sort" data-resource-sort="seeders" type="button">做种</button></th><th scope="col"><button class="table-sort" data-resource-sort="leechers" type="button">下载</button></th><th scope="col"><button class="table-sort" data-resource-sort="snatched" type="button">完成</button></th></tr></thead><tbody id="resource-results"></tbody></table></div><p id="resource-empty" class="empty-state">尚未搜索</p></div>
+      </section>
+      <section id="view-maintenance" class="panel" aria-label="站点维护" hidden>
         <div class="panel-heading"><h2>已启用站点</h2><span class="daily-summary"><span><span id="enabled-count">1</span> 个站点</span><span> · 今日签到 <span id="completed-count">— / 1</span></span><span id="refresh-summary" hidden> · 今日刷新 <span id="refresh-count">— / 0</span></span><span> · 签到失败 <span id="signin-failure-count">0</span></span><span> · 刷新失败 <span id="refresh-failure-count">0</span></span></span></div>
         <div class="records-scroll"><table class="records-table overview-table"><thead><tr><th scope="col" data-sort-key="name"><button class="table-sort" type="button">站点<span aria-hidden="true"></span></button></th><th scope="col" data-sort-key="signin"><button class="table-sort" type="button">签到状态<span aria-hidden="true"></span></button></th><th scope="col" data-sort-key="refresh"><button class="table-sort" type="button">刷新状态<span aria-hidden="true"></span></button></th><th scope="col" data-sort-key="level"><button class="table-sort" type="button">用户等级<span aria-hidden="true"></span></button></th><th scope="col" data-sort-key="bonus"><button class="table-sort" type="button">魔力值<span aria-hidden="true"></span></button></th><th scope="col" data-sort-key="seedingPoints"><button class="table-sort" type="button">做种积分<span aria-hidden="true"></span></button></th><th scope="col" data-sort-key="uploaded"><button class="table-sort" type="button">上传量<span aria-hidden="true"></span></button></th><th scope="col" data-sort-key="downloaded"><button class="table-sort" type="button">下载量<span aria-hidden="true"></span></button></th><th scope="col" data-sort-key="ratio"><button class="table-sort" type="button">分享率<span aria-hidden="true"></span></button></th><th scope="col" data-sort-key="updated"><button class="table-sort" type="button">更新时间<span aria-hidden="true"></span></button></th><th scope="col">操作</th></tr></thead><tbody id="overview-body"></tbody></table></div>
-        <p id="overview-empty" class="empty-state" hidden>没有已启用站点，请在“站点管理”中启用。</p>
+        <p id="overview-empty" class="empty-state" hidden>没有已启用站点，请在“站点设置”中启用。</p>
         <details class="inspection-report"><summary>逐站检查详情</summary><div class="records-scroll"><table class="records-table"><thead><tr><th>站点</th><th>状态</th><th>检查说明</th><th>操作</th></tr></thead><tbody id="inspection-body"></tbody></table></div></details>
         <div class="overview-actions"><span>未读取到的账号数据显示 —；首次启用站点后，请打开并登录，再刷新数据。</span></div>
       </section>
-      <section id="view-sites" aria-label="站点管理" hidden>
+      <section id="view-site-settings" aria-label="站点设置" hidden>
         <div class="panel">
         <div class="panel-heading"><h2>签到设置</h2><span>所有站点共用</span></div>
         <form id="site-form">
@@ -42,6 +75,21 @@
         <div class="setting-note">以上设置用于所有已启用站点。自动签到总开关在“设置”中；安全验证或签到结果未确认时，请在网页处理。</div>
         </div>
         <div class="panel site-management-panel"><div class="panel-heading"><h2>PT站点</h2><span id="catalog-count"></span></div><div class="site-search"><label for="site-search">搜索站点</label><input id="site-search" type="search" placeholder="站点名称或域名"></div><div class="setting-note">每个站点的“仅刷新”默认关闭；开启后，该站点只刷新账号数据，不签到。</div><p id="site-toggle-status" class="settings-status" role="status" aria-live="polite"></p><div class="records-scroll"><table class="records-table management-table"><thead><tr><th scope="col">站点</th><th scope="col">域名</th><th scope="col">启用</th><th scope="col">仅刷新</th><th scope="col">操作</th></tr></thead><tbody id="site-list"></tbody></table></div><p id="site-list-empty" class="empty-state" hidden>没有匹配的站点</p></div>
+        <dialog id="piggo-credential-dialog" class="panel credential-dialog" aria-labelledby="piggo-credential-title">
+          <div class="panel-heading"><div><h2 id="piggo-credential-title">PigGo 登录设置</h2><span id="piggo-credential-state">读取中</span></div><button id="piggo-credential-close" class="button secondary" type="button" autofocus>关闭</button></div>
+          <form id="piggo-credential-form" method="post" autocomplete="off">
+            <div class="config-grid">
+              <label for="piggo-login-username">站内用户名（选填）<input id="piggo-login-username" type="text" maxlength="256" spellcheck="false"><small>退出登录后自动登录需要用户名</small></label>
+              <label for="piggo-login-password">密码<input id="piggo-login-password" type="password" autocomplete="new-password" maxlength="1024" required><small>空闲解锁可以只保存密码</small></label>
+            </div>
+            <div class="form-actions">
+              <button id="piggo-credential-save" class="button primary" type="submit" disabled>保存密码</button>
+              <button id="piggo-credential-remove" class="button secondary" type="button" disabled>删除密码</button>
+              <span id="piggo-credential-feedback" role="status" aria-live="polite"></span>
+            </div>
+          </form>
+          <p class="setting-note">加密保存在当前 Chrome 配置中，仅用于 PigGo 登录和解锁，不进入 NetSurf 备份。</p>
+        </dialog>
       </section>
       <section id="feedback-region" class="panel feedback-panel"><div class="status-detail"><span class="status-dot" aria-hidden="true"></span><div><p id="status" role="status" aria-live="polite">读取状态…</p><small id="time">尚无新的检查结果</small></div></div></section>
       <section id="view-automation" hidden>
@@ -53,11 +101,28 @@
         </div>
         <div class="panel backup-panel">
           <div class="panel-heading"><h2>备份与还原</h2><span>本地文件</span></div>
-          <p class="backup-description">备份 NetSurf 设置和当前 Chrome 配置中所有网站的 Cookie，包括登录及分区 Cookie。无论站点是否启用、是否支持签到，都会包含。还原会覆盖设置及备份中对应的 Cookie。</p>
+          <p class="backup-description">备份 NetSurf 设置、插件保存的站点密码和当前 Chrome 配置中所有网站的 Cookie，包括登录及分区 Cookie。</p>
           <div class="backup-actions"><button id="backup" class="button secondary">备份</button><button id="restore" class="button secondary">还原</button><input id="restore-file" type="file" accept="application/json,.json" hidden></div>
           <p id="backup-status" class="settings-status" role="status" aria-live="polite"></p>
           <div class="setting-note">备份文件包含登录凭据，请妥善保存。首次备份或还原时，需要允许访问所有网站的 Cookie。</div>
         </div>
+        <section class="panel backup-panel" id="webdav-panel" aria-labelledby="webdav-title">
+          <div class="panel-heading"><h2 id="webdav-title">WebDAV 备份</h2><span id="webdav-plan">未配置</span></div>
+          <form id="webdav-form" method="post" autocomplete="off">
+            <div class="config-grid webdav-grid">
+              <label class="webdav-url" for="webdav-url">WebDAV 目录<input id="webdav-url" type="url" placeholder="https://nas.example.com/dav/NetSurf/" maxlength="2048" required><small>填写已存在且可写的目录</small></label>
+              <label for="webdav-username">用户名<input id="webdav-username" type="text" maxlength="256" spellcheck="false"></label>
+              <label for="webdav-password">密码或应用密码<input id="webdav-password" type="password" autocomplete="new-password" maxlength="1024"><small id="webdav-password-status">未保存密码</small></label>
+              <label class="webdav-toggle" for="webdav-auto">每日自动备份<input class="switch" id="webdav-auto" type="checkbox" role="switch"></label>
+              <label for="webdav-time">每日备份时间<input id="webdav-time" type="time" value="08:00" required></label>
+              <label for="webdav-max-files">最多保留<input id="webdav-max-files" type="number" min="1" max="100" step="1" value="10" required><small>达到上限后轮换最旧的 NetSurf 备份</small></label>
+            </div>
+            <p id="webdav-http-note" class="settings-status" hidden>HTTP 会以明文传输 WebDAV 登录信息。</p>
+            <div class="form-actions"><button id="webdav-save" class="button primary" type="submit" disabled>保存设置</button><button id="webdav-run" class="button secondary" type="button" disabled>立即备份</button><span id="webdav-feedback" role="status" aria-live="polite"></span></div>
+          </form>
+          <p class="settings-status" id="webdav-last">尚无 WebDAV 备份记录</p>
+          <p class="setting-note">默认备份设置、Cookie 和插件保存的站点密码。文件包含登录信息，请使用私有目录。计划使用本机时间。</p>
+        </section>
       </section>
       <section id="view-periodic" aria-label="定时任务" hidden>
         <div class="panel"><div class="panel-heading"><h2>每日签到</h2><span id="periodic-summary">读取中</span><button id="periodic-run-all" class="button primary" type="button" disabled>一键执行</button></div><p id="periodic-feedback" class="settings-status" role="status" aria-live="polite"></p><div class="records-scroll"><table class="records-table periodic-table"><thead><tr><th>站点</th><th>状态</th><th>上次结果</th><th>下次执行</th><th>操作</th></tr></thead><tbody id="periodic-task-list"></tbody></table></div></div>
@@ -72,8 +137,12 @@
   <script src="catalog.js"></script>
   <script src="site-rules.js"></script>
   <script src="sites.js"></script>
-  <script src="dashboard.js"></script>
   <script src="periodic.js"></script>
+  <script src="dashboard.js"></script>
   <script src="periodic-dashboard.js"></script>
+  <script src="resource-search.js"></script>
+  <script src="resource-search-dashboard.js"></script>
+  <script src="webdav-backup.js"></script>
+  <script src="webdav-dashboard.js"></script>
 </body>
 </html>

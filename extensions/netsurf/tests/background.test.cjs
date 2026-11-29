@@ -60,6 +60,7 @@ function harness({tabs = [], initial = {}, sessionInitial = {}, registeredScript
   };
   context.importScripts = (...filenames) => filenames.forEach(filename => vm.runInContext(fs.readFileSync(path.join(__dirname, "..", filename), "utf8"), context));
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "background.js"), "utf8"), context);
+  vm.runInContext("piggoCredentials.summary = async () => null", context);
   return {state, actions, alarms, cookieQueries, send, intervals, evaluate: source => vm.runInContext(source, context), drain: () => vm.runInContext("actionQueue", context), installed: installedListener, keepAlivePings: () => keepAlivePings, clickAction: actionListener, startup: startupListener, alarm: async name => { alarmListener({name}); await vm.runInContext("actionQueue", context); }};
 }
 
@@ -125,6 +126,43 @@ test("idle unlock stays on the existing lock page and its permit is single use",
   assert.equal((await permit.send({type:'browser-login-permit',attemptId:'unlock'},lockedTab)).accepted,true);
   assert.equal((await permit.send({type:'browser-login-permit',attemptId:'unlock'},lockedTab)).accepted,false);
   assert.equal(permit.state.browserLoginAttempt.phase,'submitted');
+});
+
+test("SPA lock uses the Chrome tab URL while saved credentials remain restricted to the top frame", async () => {
+  const locked = {...tab, url: "https://piggo.me/locked"};
+  const runtime = harness({tabs: [locked], initial: {browserLoginAttempt: {
+    attemptId: "spa-lock", tabId: locked.id, phase: "waiting", path: "/locked", credentialId: "fixture", deadline: Date.now() + 5000
+  }}});
+  const permitted = frameId => runtime.evaluate(`handle({type:'browser-login-permit',attemptId:'spa-lock'},
+    {url:'https://piggo.me/',tab:{id:12},frameId:${frameId}})`);
+  runtime.evaluate("piggoCredentials.read=async id => id==='fixture' ? {username:'',password:'fixture'} : null");
+  assert.equal((await permitted(1)).accepted, false);
+  assert.equal((await permitted(0)).accepted, true);
+  assert.equal((await permitted(0)).accepted, false);
+});
+
+test("PigGo profile refresh uses the existing lock page and reports that unlocking is required", async () => {
+  const lockedTab = {...tab, url: "https://piggo.me/locked", active: false};
+  const runtime = harness({tabs: [lockedTab], inspect: "login_required", initial: {
+    lastResult: {signinState: {status: "already_done"}, profile: {bonus: "100"}}
+  }});
+  const result = await runtime.send({type: "inspect", siteId: "piggo", background: true});
+  assert.equal(result.refreshState.requiresUnlock, true);
+  assert.match(result.refreshState.message, /解锁/);
+  assert.equal(result.signinState.status, "already_done");
+  assert.equal(result.profile.bonus, "100");
+  assert.equal(runtime.actions.some(([action]) => ["create", "update", "remove", "signin"].includes(action)), false);
+  assert.equal(runtime.actions.filter(([action]) => action === "browser-login").length, 1);
+});
+
+test("unlock action focuses the existing lock page without navigating another PigGo tab", async () => {
+  const lockedTab = {...tab, url: "https://piggo.me/locked", active: false, id: 13};
+  const runtime = harness({tabs: [{...tab}, lockedTab]});
+  assert.equal((await runtime.send({type: "open", siteId: "piggo", unlock: true})).opened, true);
+  const updates = runtime.actions.filter(([action]) => action === "update");
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0][1], lockedTab.id);
+  assert.equal(updates[0][2].url, undefined);
 });
 
 test("periodic jobs survive PT rescheduling and reject site-origin management messages", async () => {

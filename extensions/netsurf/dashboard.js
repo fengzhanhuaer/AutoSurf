@@ -3,6 +3,8 @@ const element = id => document.getElementById(id);
 let busy = false;
 let settingsBusy = false;
 let settingsLocked = false;
+let piggoCredentialBusy = false;
+let piggoCredentialConfigured = false;
 let requested = false;
 let state = sites.settings();
 let latestResult = null;
@@ -11,11 +13,16 @@ let retryStats = {};
 let configDirty = false;
 let activeSiteId = null;
 let activeOperation = null;
+let homeTasks = {};
+let homeTaskStates = {};
 const overviewSort = {key: null, direction: 1};
 
 const routes = {
-  overview: {group: "pt", label: "概览", description: "已启用站点的签到状态与账号数据。"},
-  sites: {group: "pt", label: "站点管理", description: "设置共用签到计划，管理全部 PT 站点。"},
+  dashboard: {group: "dashboard", label: "Dashboard", description: "查看插件整体运行情况与今日任务进度。"},
+  overview: {group: "pt", label: "概览", description: "查看 PT 站点、今日签到与资料刷新统计。"},
+  resources: {group: "pt", label: "资源搜索", description: "选择 PT 站点，搜索并汇总资源。"},
+  maintenance: {group: "pt", label: "站点维护", description: "查看逐站状态与账号数据，执行刷新和签到。"},
+  "site-settings": {group: "pt", label: "站点设置", description: "设置共用签到计划，管理全部 PT 站点。"},
   periodic: {group: "periodic", label: "概览", description: "NodeSeek 与 InvitesFun 每日签到状态。"},
   "periodic-settings": {group: "periodic", label: "设置", description: "管理每日签到任务的启用状态。"},
   automation: {group: "settings", label: "常规", description: "管理自动签到和所有网站 Cookie 的备份。"},
@@ -23,8 +30,9 @@ const routes = {
 };
 
 function navigate() {
-  const key = window.location.hash.slice(1);
-  const route = Object.hasOwn(routes, key) ? key : "overview";
+  const requestedRoute = window.location.hash.slice(1);
+  const key = requestedRoute === "sites" ? "site-settings" : requestedRoute;
+  const route = Object.hasOwn(routes, key) ? key : "dashboard";
   const current = routes[route];
   element("page-title").textContent = route === "automation" ? "设置" : current.label;
   element("page-description").textContent = current.description;
@@ -43,9 +51,11 @@ function navigate() {
     else link.removeAttribute("aria-current");
   }
   for (const name of Object.keys(routes)) element("view-" + name).hidden = name !== route;
-  element("feedback-region").hidden = current.group !== "pt";
-  element("inspect").hidden = route !== "overview";
-  element("run-all").hidden = route !== "overview";
+  element("feedback-region").hidden = route !== "maintenance";
+  element("inspect").hidden = route !== "maintenance";
+  element("run-all").hidden = route !== "maintenance";
+  const credentialDialog = element("piggo-credential-dialog");
+  if (route !== "site-settings" && credentialDialog.open) credentialDialog.close();
 }
 
 function node(tag, text, id) {
@@ -93,9 +103,17 @@ function overviewSigninText(site, result) {
 
 function overviewRefreshText(site, result) {
   const refresh = result?.refreshState || (result?.refreshError ? {status: "error", message: result.refreshError} : refreshed(result) && result?.verified ? {status: "success", time: result.profileTime || result.time, confirmedDay: result.confirmedDay} : result?.status === "error" && !result.confirmationFailed ? {status: "error", message: result.message} : null);
+  if (needsPiggoUnlock(site, result)) return "需解锁";
   if (refresh?.status === "error") return "刷新失败";
   if (refresh?.status === "success" && checkedToday({...refresh, verified: true})) return "已刷新";
   return "待刷新";
+}
+
+function needsPiggoUnlock(site, result) {
+  if (site.id !== "piggo" || !result) return false;
+  if (result.refreshState?.requiresUnlock === true) return true;
+  return result.status === "login_required" && result.path === "/locked" &&
+    (result.refreshState?.status !== "success" || Date.parse(result.time) > Date.parse(result.refreshState.time));
 }
 
 function numericOverviewValue(value) {
@@ -160,6 +178,15 @@ function renderOverview() {
   element("refresh-summary").hidden = false;
   element("signin-failure-count").textContent = String(signInSites.reduce((total, site) => total + failureCount(site.id, "signin"), 0));
   element("refresh-failure-count").textContent = String(refreshSites.reduce((total, site) => total + failureCount(site.id, "refresh"), 0));
+  element("summary-enabled").textContent = `${enabled.length} / ${sites.catalog.length}`;
+  element("summary-signin").textContent = element("completed-count").textContent;
+  element("summary-refresh").textContent = element("refresh-count").textContent;
+  element("summary-auto").textContent = state.autoEnabled ? "已开启" : "未开启";
+  element("summary-signin-failures").textContent = element("signin-failure-count").textContent;
+  element("summary-refresh-failures").textContent = element("refresh-failure-count").textContent;
+  element("summary-refresh-only").textContent = String(enabled.length - signInSites.length);
+  element("summary-schedule").textContent = `每天 ${state.scheduleConfig.startTime}，使用本机当地时间`;
+  renderHome();
   const labels = overviewStatusLabels;
   for (const site of enabled) {
     const result = results[site.id];
@@ -182,10 +209,12 @@ function renderOverview() {
     row.append(status);
     const refresh = result?.refreshState || (result?.refreshError ? {status: "error", message: result.refreshError} : refreshed(result) && result?.verified ? {status: "success", time: result.profileTime || result.time, confirmedDay: result.confirmedDay} : result?.status === "error" && !result.confirmationFailed ? {status: "error", message: result.message} : null);
     const freshToday = refresh?.status === "success" && checkedToday({...refresh, verified: true});
-    const refreshBadge = node("span", refreshing ? "刷新中" : refresh?.status === "error" ? "刷新失败" : freshToday ? "已刷新" : "待刷新", "refresh-status" + suffix);
+    const unlock = needsPiggoUnlock(site, result);
+    const refreshBadge = node("span", refreshing ? "刷新中" : unlock ? "需解锁" : refresh?.status === "error" ? "刷新失败" : freshToday ? "已刷新" : "待刷新", "refresh-status" + suffix);
     refreshBadge.className = "status-badge";
-    refreshBadge.dataset.tone = refreshing ? "neutral" : refresh?.status === "error" ? "warning" : freshToday ? "success" : "neutral";
-    refreshBadge.setAttribute("title", refreshing ? "正在读取账号数据" : refresh?.message || "尚无今日资料刷新记录");
+    refreshBadge.dataset.tone = refreshing ? "neutral" : unlock || refresh?.status === "error" ? "warning" : freshToday ? "success" : "neutral";
+    const refreshMessage = unlock && !refresh?.requiresUnlock ? "PigGo 页面已锁定，请在原站解锁后刷新" : refresh?.message;
+    refreshBadge.setAttribute("title", refreshing ? "正在读取账号数据" : refreshMessage || "尚无今日资料刷新记录");
     const refreshCell = node("td");
     refreshCell.append(refreshBadge);
     row.append(refreshCell);
@@ -196,11 +225,11 @@ function renderOverview() {
     const actions = node("td");
     const group = node("div");
     group.className = "site-actions";
-    for (const [type, text] of [["open", "打开"], ...(!refreshOnly(site) ? [["refresh", "刷新"]] : []), ["run", refreshOnly(site) ? "刷新" : "签到"]]) {
+    for (const [type, text] of [["open", unlock ? "去解锁" : "打开"], ...(!refreshOnly(site) ? [["refresh", "刷新"]] : []), ["run", refreshOnly(site) ? "刷新" : "签到"]]) {
       const button = node("button", text, type + suffix);
       button.className = "button " + (type === "run" ? "primary" : "secondary");
       button.disabled = busy || settingsBusy;
-      button.addEventListener("click", () => type === "refresh" ? request("inspect", {siteId: site.id, background: true}) : request(type, {siteId: site.id}));
+      button.addEventListener("click", () => type === "refresh" ? request("inspect", {siteId: site.id, background: true}) : request(type, {siteId: site.id, ...(type === "open" && unlock ? {unlock: true} : {})}));
       group.append(button);
     }
     actions.append(group);
@@ -209,6 +238,29 @@ function renderOverview() {
   }
   renderOverviewSortHeaders();
   renderInspection();
+}
+
+function renderHome() {
+  for (const [target, source] of Object.entries({"home-sites": "summary-enabled", "home-signin": "summary-signin", "home-refresh": "summary-refresh", "home-signin-failures": "summary-signin-failures", "home-refresh-failures": "summary-refresh-failures", "home-auto": "summary-auto", "home-schedule": "summary-schedule", "home-refresh-only": "summary-refresh-only"})) element(target).textContent = element(source).textContent;
+  const tasks = globalThis.NetSurfPeriodic;
+  if (!tasks) return;
+  const configured = tasks.settings(homeTasks);
+  const enabled = tasks.catalog.filter(task => configured[task.id].enabled);
+  element("home-periodic").textContent = `${enabled.filter(task => homeTaskStates[task.id]?.completedDay === tasks.day()).length} / ${enabled.length}`;
+  element("home-periodic-summary").textContent = `已启用 ${enabled.length} / ${tasks.catalog.length} 个任务`;
+  element("home-task-list").replaceChildren();
+  for (const task of tasks.catalog) {
+    const row = node("div"); row.className = "home-task";
+    const record = homeTaskStates[task.id];
+    const active = configured[task.id].enabled;
+    const done = record?.completedDay === tasks.day();
+    const failed = active && !done && record?.lastResult && new Date(record.lastResult.time).toDateString() === new Date().toDateString() && !["success", "already_done", "ready"].includes(record.lastResult.status);
+    const badge = node("span", !active ? "未启用" : done ? "已完成" : failed ? "需处理" : "待执行");
+    badge.className = "status-badge";
+    badge.dataset.tone = active && done ? "success" : failed ? "warning" : "neutral";
+    row.append(node("strong", task.name), badge);
+    element("home-task-list").append(row);
+  }
 }
 
 function renderInspection() {
@@ -262,6 +314,16 @@ function renderSites() {
     open.disabled = busy || settingsBusy;
     open.addEventListener("click", () => request("open", {siteId: site.id}));
     actions.append(open);
+    if (site.id === "piggo") {
+      const loginSettings = node("button", "登录设置", "piggo-credential-open");
+      loginSettings.type = "button";
+      loginSettings.className = "button secondary";
+      loginSettings.setAttribute("aria-haspopup", "dialog");
+      loginSettings.setAttribute("aria-controls", "piggo-credential-dialog");
+      loginSettings.addEventListener("click", openPiggoCredentialDialog);
+      actions.className = "management-actions";
+      actions.append(loginSettings);
+    }
     row.append(actions);
     element("site-list").append(row);
   }
@@ -317,10 +379,62 @@ function setSettingsBusy(value) {
 }
 
 function updateControls() {
-  for (const button of document.querySelectorAll("button")) if (!button.closest?.("#view-periodic, #view-periodic-settings")) button.disabled = busy || settingsBusy;
-  for (const toggle of document.querySelectorAll("input[type=checkbox]")) if (!toggle.closest?.("#view-periodic, #view-periodic-settings")) toggle.disabled = toggle.dataset.fixed === "true" || settingsBusy || settingsLocked;
+  for (const button of document.querySelectorAll("button")) if (!button.closest?.("#view-periodic, #view-periodic-settings, #view-resources, #webdav-panel")) button.disabled = busy || settingsBusy;
+  for (const toggle of document.querySelectorAll("input[type=checkbox]")) if (!toggle.closest?.("#view-periodic, #view-periodic-settings, #view-resources, #webdav-panel")) toggle.disabled = toggle.dataset.fixed === "true" || settingsBusy || settingsLocked;
   element("auto").disabled = settingsBusy || settingsLocked;
   element("save-site").disabled = settingsBusy || settingsLocked;
+  renderPiggoCredentialControls();
+}
+
+function renderPiggoCredentialControls() {
+  const disabled = piggoCredentialBusy || settingsLocked;
+  element("piggo-credential-save").disabled = disabled;
+  element("piggo-credential-remove").disabled = disabled || !piggoCredentialConfigured;
+}
+
+function openPiggoCredentialDialog() {
+  const dialog = element("piggo-credential-dialog");
+  if (dialog.open) return;
+  element("piggo-credential-feedback").textContent = "";
+  element("piggo-credential-state").textContent = "读取中";
+  dialog.showModal();
+  void managePiggoCredential("status");
+}
+
+async function managePiggoCredential(action) {
+  if (piggoCredentialBusy || settingsLocked) return;
+  const field = element("piggo-login-password");
+  const username = element("piggo-login-username");
+  const feedback = element("piggo-credential-feedback");
+  const state = element("piggo-credential-state");
+  const request = {action};
+  if (action === "save") {
+    if (!field.value) return;
+    request.password = field.value;
+    request.username = username.value;
+  }
+  piggoCredentialBusy = true;
+  renderPiggoCredentialControls();
+  try {
+    const pending = send("piggo-credentials", request);
+    if (action !== "status") {
+      field.value = "";
+      username.value = "";
+      delete request.password;
+      delete request.username;
+    }
+    const response = await pending;
+    if (typeof response.configured !== "boolean") throw new Error("请重新加载 NetSurf 扩展");
+    piggoCredentialConfigured = response.configured;
+    state.textContent = response.configured ? "已保存密码" : "未保存密码";
+    if (action !== "status") feedback.textContent = response.configured ? "已保存，下一次登录或解锁时使用" : "已删除密码";
+  } catch (error) {
+    if (action === "status") state.textContent = "状态读取失败";
+    feedback.textContent = error.message;
+  } finally {
+    piggoCredentialBusy = false;
+    renderPiggoCredentialControls();
+  }
 }
 
 async function request(type, extra = {}, showProgress = true) {
@@ -410,7 +524,8 @@ async function exportBackup() {
     link.download = `netsurf-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    element("backup-status").textContent = `备份已下载，包含设置和所有网站的 ${result.backup.cookies.length} 条 Cookie`;
+    const passwords = Object.keys(result.backup.siteCredentials || {}).length;
+    element("backup-status").textContent = `备份已下载，包含设置、${result.backup.cookies.length} 条 Cookie 和 ${passwords} 个站点密码`;
   } catch (error) { element("backup-status").textContent = error.message; }
   finally { setBusy(false); }
 }
@@ -442,7 +557,8 @@ async function importBackup() {
     latestResult = null;
     results = {};
     showConfig();
-    element("backup-status").textContent = `还原完成：${result.restored} 条 Cookie 已恢复，${result.expired} 条已过期。请刷新相关网站后检查。`;
+    const restoredPasswords = result.sitePasswordsRestored ? `，${result.sitePasswordsRestored} 个站点密码已恢复` : "";
+    element("backup-status").textContent = `还原完成：${result.restored} 条 Cookie 已恢复，${result.expired} 条已过期${restoredPasswords}。请刷新相关网站后检查。`;
   } catch (error) { element("backup-status").textContent = error.message; }
   finally { settingsLocked = false; setBusy(false); showConfig(); }
 }
@@ -472,11 +588,23 @@ element("site-form").addEventListener("submit", event => {
   } catch (error) { element("site-settings-status").textContent = error.message; }
 });
 element("backup").addEventListener("click", exportBackup);
+element("piggo-credential-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void managePiggoCredential("save");
+});
+element("piggo-credential-remove").addEventListener("click", () => void managePiggoCredential("remove"));
+element("piggo-credential-close").addEventListener("click", () => element("piggo-credential-dialog").close());
+element("piggo-credential-dialog").addEventListener("close", () => {
+  element("piggo-login-password").value = "";
+  element("piggo-login-username").value = "";
+});
 element("restore").addEventListener("click", chooseRestore);
 element("restore-file").addEventListener("change", importBackup);
-chrome.storage.local.get(["autoEnabled", "sites", "scheduleConfig", ...sites.catalog.flatMap(site => [sites.key("lastResult", site.id), sites.key("schedule", site.id), sites.key("refreshSchedule", site.id)])]).then(initial => {
+chrome.storage.local.get(["autoEnabled", "sites", "scheduleConfig", "periodicTasks", "periodicState", ...sites.catalog.flatMap(site => [sites.key("lastResult", site.id), sites.key("schedule", site.id), sites.key("refreshSchedule", site.id)])]).then(initial => {
   if (requested) return;
   state = sites.settings(initial);
+  homeTasks = initial.periodicTasks || {};
+  homeTaskStates = initial.periodicState || {};
   for (const site of sites.catalog) {
     const saved = initial[sites.key("lastResult", site.id)];
     if (saved && !Object.hasOwn(results, site.id)) results[site.id] = saved;
@@ -484,9 +612,11 @@ chrome.storage.local.get(["autoEnabled", "sites", "scheduleConfig", ...sites.cat
   }
   showConfig();
   if (enabledSites().length) refresh(false, false);
-}).catch(() => { if (!busy) displayFeedback({message: "无法读取插件设置，请重新加载 NetSurf"}); });
+}).catch(() => { element("home-feedback").textContent = "无法读取插件设置，请重新加载 NetSurf"; if (!busy) displayFeedback({message: "无法读取插件设置，请重新加载 NetSurf"}); });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
+  if (changes.periodicTasks) homeTasks = changes.periodicTasks.newValue || {};
+  if (changes.periodicState) homeTaskStates = changes.periodicState.newValue || {};
   if (changes.inspection?.newValue?.running) {
     const progress = changes.inspection.newValue;
     activeSiteId = progress.siteId || null;
