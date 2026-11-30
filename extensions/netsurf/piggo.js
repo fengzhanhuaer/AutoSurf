@@ -155,8 +155,25 @@
   function homeAttendance(document, url) {
     if (!rule?.renderedHome || !document.querySelector?.('.usermenu')) return null;
     const target = new URL(url);
-    if (!isPiggo(url) || target.pathname !== "/" || target.search || target.hash || !/^\/users\/\d+$/.test(document.querySelector('.usermenu__name')?.getAttribute('href') || '')) return {status: "unknown", control: null};
+    if (!isPiggo(url) || target.search || target.hash) return {status: "unknown", control: null};
+    if (target.pathname === rule.renderedAttendancePath) {
+      const main = document.querySelector("main");
+      const rewards = Array.from(main?.querySelectorAll("span") || []).filter(node => node.textContent.trim() === "今日签到可得");
+      const controls = Array.from(main?.querySelectorAll('button.ck-hero__btn[type="button"]') || []);
+      if (rewards.length !== 1 || controls.length !== 1) return {status: "unknown", control: null};
+      const control = controls[0];
+      if (control.form || control.textContent.trim() !== "立即签到") return {status: "unknown", control: null};
+      if (control.disabled) return {status: "pending", control: null};
+      return visible(control) ? {status: "ready", control} : {status: "unknown", control: null};
+    }
+    if (target.pathname !== "/" || !/^\/users\/\d+$/.test(document.querySelector('.usermenu__name')?.getAttribute('href') || '')) return {status: "unknown", control: null};
     const cards = document.querySelectorAll('aside.attendance-card');
+    if (cards.length === 0 && rule.renderedAttendancePath) {
+      const link = Array.from(document.querySelectorAll('a[href]')).find(element =>
+        element.getAttribute("href") === rule.renderedAttendancePath && !element.hasAttribute("onclick") &&
+        !element.hasAttribute("target") && visible(element));
+      if (link) return {status: "ready", control: link};
+    }
     if (cards.length !== 1 || !/签到得魔力/.test(cards[0].querySelector('.brand-panel__head > h2')?.textContent || '')) return {status: "unknown", control: null};
     const now = new Date();
     const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -274,7 +291,13 @@
     if (imageInspection) return imageInspection;
     if (pt52Inspection) return pt52Inspection;
     if (rule?.manualSelector && Array.from(document.querySelectorAll(rule.manualSelector)).some(visible)) return {status: "manual_required", control: null};
-    if (rule?.attendanceDoneText && Array.from(document.querySelectorAll?.("tr") || []).some(row => rule.profileRow?.test(row.textContent || "") && rule.attendanceDoneText.test(row.textContent || ""))) return {status: "already_done", control: null};
+    if (rule?.attendanceDoneText) {
+      const markers = Array.from(document.querySelectorAll?.(rule.attendanceDoneSelector || "tr") || []);
+      if (markers.some(node => {
+        const text = node.textContent || "";
+        return (rule.attendanceDoneSelector || rule.profileRow?.test(text)) && rule.attendanceDoneText.test(text);
+      })) return {status: "already_done", control: null};
+    }
     const attendance = Array.from(document.querySelectorAll('a[href]')).filter(visible)
       .filter(element => safeAttendanceLink(element.getAttribute("href"), url) || inlineAttendance(element, false));
     const completed = attendance.some(element => {

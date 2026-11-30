@@ -10,7 +10,7 @@ const webdav = NetSurfWebdav.create(chrome, NetSurfCredentialStore.create("netsu
 });
 const periodic = globalThis.NetSurfPeriodicBackground.create(chrome);
 const captchaOcr = globalThis.NetSurfCaptchaBackground.create(chrome, sites, readState);
-const contentRevision = "2026-11-29-captcha-status-v128";
+const contentRevision = "2026-11-30-site-attendance-v131";
 let actionQueue = Promise.resolve();
 let settingsQueue = Promise.resolve();
 let scheduleQueue = Promise.resolve();
@@ -430,23 +430,26 @@ async function handle(message, sender) {
   if (message.type === "submission-stage" || message.type === "navigate-attendance") {
     const site = sites.resolve(sender.url);
     const navigation = message.type === "navigate-attendance";
-    if (!site || !sender.tab || !(navigation ? NetSurfRules.get(site.origin)?.nativeAttendanceNavigation : NetSurfRules.get(site.origin)?.continueAttendanceForm || NetSurfRules.get(site.origin)?.modalAttendance)) return {accepted: false};
+    const rule = site && NetSurfRules.get(site.origin);
+    if (!site || !sender.tab || !(navigation ? rule?.nativeAttendanceNavigation : rule?.continueAttendanceForm || rule?.modalAttendance)) return {accepted: false};
+    const attendancePath = rule.renderedAttendancePath || site.signinPath;
     const next = (resultQueues.get(site.id) || Promise.resolve()).catch(() => {}).then(async () => {
       if (!await chrome.permissions.contains({origins: sites.origins(site)})) return {accepted: false};
       const state = await readState(site.id);
       const operation = state.operation;
       const senderUrl = new URL(sender.url);
-      const onAttendance = NetSurfRules.get(site.origin)?.modalAttendance
+      const onAttendance = rule.modalAttendance
         ? ["/", "/index.php"].includes(senderUrl.pathname) && !senderUrl.search && !senderUrl.hash
-        : senderUrl.pathname === site.signinPath;
+        : senderUrl.pathname === attendancePath || (!navigation && senderUrl.pathname === site.signinPath);
+      if (rule.renderedAttendancePath && (senderUrl.search || senderUrl.hash || navigation && senderUrl.pathname !== site.homePath)) return {accepted: false};
       if (!state.sites[site.id].enabled || state.sites[site.id].refreshOnly || operation?.automatic && !state.autoEnabled || operation?.tabId !== sender.tab.id || operation.day !== today() || operation.startedAt !== message.operationId || operation.awaitingConfirmation !== true || !(Date.now() < operation.deadline)) return {accepted: false};
       if (navigation) {
-        if (operation.phase !== "preparing" || onAttendance || message.url !== new URL(site.signinPath, new URL(sender.url).origin).href) return {accepted: false};
-        await chrome.storage.local.set({[sites.key("operation", site.id)]: {...operation, phase: NetSurfRules.get(site.origin)?.continueAttendanceForm ? "entry" : "submitted"}});
+        if (operation.phase !== "preparing" || onAttendance || message.url !== new URL(attendancePath, senderUrl.origin).href) return {accepted: false};
+        await chrome.storage.local.set({[sites.key("operation", site.id)]: {...operation, phase: rule.continueAttendanceForm ? "entry" : "submitted"}});
         await chrome.tabs.update(sender.tab.id, {url: message.url});
         return {accepted: true};
       }
-      if (NetSurfRules.get(site.origin)?.modalAttendance && (message.stage !== "submitted" || operation.phase !== "preparing")) return {accepted: false};
+      if (rule.modalAttendance && (message.stage !== "submitted" || operation.phase !== "preparing")) return {accepted: false};
       if (!(message.stage === "entry" && !onAttendance && operation.phase === "preparing" || message.stage === "submitted" && onAttendance && ["preparing", "continuing"].includes(operation.phase))) return {accepted: false};
       await chrome.storage.local.set({[sites.key("operation", site.id)]: {...operation, phase: message.stage}});
       return {accepted: true};
@@ -844,7 +847,9 @@ async function confirmSubmission(tab, deadline, siteId, manual = false) {
       if (siteId === "hdsky.me" && current.status === "error") return confirmationFailure(tab, siteId, current.message || "HDSky 原站返回签到失败", current);
       challengeSnapshot = current.challengePending ? current : undefined;
       if (confirmed.includes(current.status) && !current.challengePending) return save(current, tab.id, true, siteId);
-      if (NetSurfRules.get(sites.get(siteId).origin)?.continueAttendanceForm && latest.operation?.phase === "entry" && current.status === "ready" && current.path === sites.get(siteId).signinPath) {
+      const rule = NetSurfRules.get(sites.get(siteId).origin);
+      const attendancePath = rule?.renderedAttendancePath || sites.get(siteId).signinPath;
+      if (rule?.continueAttendanceForm && latest.operation?.phase === "entry" && current.status === "ready" && current.path === attendancePath) {
         await chrome.storage.local.set({[sites.key("operation", siteId)]: {...latest.operation, phase: "continuing"}});
         const continued = await pageMessage(tab.id, {type: "signin", continuation: true, operationId: latest.operation.startedAt, timeoutMs: Math.max(1, deadline - Date.now())}, Math.max(1, deadline - Date.now()));
         if (confirmed.includes(continued.status)) return save(continued, tab.id, true, siteId);

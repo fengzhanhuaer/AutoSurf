@@ -75,7 +75,7 @@ async def test_current_account_home_status_is_scoped(change, expected):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['success', 'failure', 'readonly', 'slow', 'pending', 'loading', 'hydrate', 'warm',
-    'server_done', 'server_recorded_error', 'status_failed', 'status_invalid', 'status_unauthorized', 'status_redirect', 'server_conflict', 'recover_pending'])
+    'server_done', 'server_recorded_error', 'status_failed', 'status_invalid', 'status_unauthorized', 'status_redirect', 'server_conflict', 'recover_pending', 'checkin_page'])
 async def test_rendered_home_lifecycle_never_uses_legacy_php_or_resubmits(tmp_path, mode):
     extension = tmp_path / 'extension'
     shutil.copytree(SOURCE, extension, ignore=shutil.ignore_patterns('tests', '__pycache__'))
@@ -112,6 +112,18 @@ async def test_rendered_home_lifecycle_never_uses_legacy_php_or_resubmits(tmp_pa
                     assert r.request.method == 'POST'
                     checked_today = mode != 'failure'
                     await r.fulfill(status=400 if mode == 'server_recorded_error' else 500 if mode == 'failure' else 200, body='fixture')
+                    return
+                if mode == 'checkin_page':
+                    assert r.request.method == 'GET' and path in ['/', '/keep-user-page', '/checkin']
+                    if path == '/checkin':
+                        checkin = '<main><span>今日签到可得</span><button class="ck-hero__btn" type="button">立即签到</button></main>'
+                        bind = '''<script>document.querySelector('.ck-hero__btn').onclick=async event=>{
+                            const button=event.target;button.disabled=true;
+                            await fetch('/fixture-submit',{method:'POST'});button.textContent='已签到';
+                        };</script>'''
+                        await r.fulfill(content_type='text/html; charset=utf-8', body=ACCOUNT + checkin + bind)
+                    else:
+                        await r.fulfill(content_type='text/html; charset=utf-8', body=ACCOUNT + '<a href="/checkin">签到日历</a>')
                     return
                 assert r.request.method == 'GET' and path in ['/', '/keep-user-page'], (r.request.method, path)
                 markup = '<div class="usermenu"><button class="usermenu__trigger" aria-expanded="false">fixture</button></div>' + CARD
@@ -173,6 +185,9 @@ async def test_rendered_home_lifecycle_never_uses_legacy_php_or_resubmits(tmp_pa
                 expected = 'unknown' if no_submit and mode != 'server_done' else 'error' if mode == 'failure' else 'already_done'
                 assert result['status'] == expected, result
                 assert requests.count(('POST', '/fixture-submit')) == (0 if no_submit else 1)
+                if mode == 'checkin_page':
+                    assert requests.count(('GET', '/checkin')) == 1
+                    assert requests.index(('GET', '/checkin')) < requests.index(('POST', '/fixture-submit'))
                 repeated = await worker.evaluate("async () => await batchSignIn('hxpt.org')")
                 if expected == 'unknown':
                     assert repeated['status'] == 'unknown', repeated

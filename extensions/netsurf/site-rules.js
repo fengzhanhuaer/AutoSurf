@@ -11,6 +11,7 @@
     "haidan.video": {modalAttendance: true, homePaths: ["/"], detailFillOnly: true, profileMetrics: {bonus: "#magic_num"}},
     "htpt.cc": {
       reuseRecentPage: true, homePaths: ["/"], refreshInNewPage: true, navigationRetries: 2,
+      attendanceUrl: "/attendance.php?action=sign",
       continueAttendanceForm: true,
       preferAttendanceSubmit: true,
       attendanceLabel: /^立即签到[（(]第\s*\d+\s*天[，,]\s*可获得\s*[\d,.]+\s*魔力值[）)]$/
@@ -25,6 +26,10 @@
         uploaded: /\bUp\s*:\s*([\d,.]+\s*(?:[KMGTPE]i?B|B))/i,
         downloaded: /\bDown\s*:\s*([\d,.]+\s*(?:[KMGTPE]i?B|B))/i
       }
+    },
+    "hdhome.org": {
+      attendanceDoneSelector: "#info_block, #userinfo_stats",
+      attendanceDoneText: /签到已得\s*[\d,.]+/
     },
     "hdsky.me": {
       imageCaptcha: "hdsky",
@@ -241,6 +246,8 @@
     },
     "hxpt.org": {
       renderedHome: true,
+      renderedAttendancePath: "/checkin",
+      nativeAttendanceNavigation: true,
       continueAttendanceForm: true,
       profileSelector: ".cute-top-profile, .usermenu__drop, .mhome-hero",
       profileDefinitionSelector: ".mhome-hero__spark, .mhome-hero__stats",
@@ -260,6 +267,7 @@
       attendanceLabel: /^\s*签到得火花\s*$/
     },
     "totheglory.im": {
+      verifyInNewPage: true,
       inlineAttendance: true,
       inlineAttendanceSelector: "#signed",
       attendanceDoneText: /[\[【]\s*已[签簽]到\s*[\]】]/,

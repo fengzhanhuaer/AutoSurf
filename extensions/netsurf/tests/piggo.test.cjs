@@ -474,6 +474,15 @@ test("maintenance-only pages report the site outage without matching announcemen
   }
 });
 
+test("HDHome recognizes the completion marker only in the account header", () => {
+  const adapter = piggo.create("https://hdhome.org");
+  const url = "https://hdhome.org/index.php";
+  const document = documentFixture("论坛公告：签到已得5", []);
+  assert.equal(adapter.inspect(document, url).status, "unknown");
+  document.querySelectorAll = selector => selector === "#info_block, #userinfo_stats" ? [{textContent: "魔力值: 42 (签到已得5)"}] : [];
+  assert.equal(adapter.inspect(document, url).status, "already_done");
+});
+
 test("PterClub recognizes its inline cat-food sign-in and cleans the current rank", () => {
   for (const origin of ["https://pterclub.net", "https://pterclub.com"]) {
     const adapter = piggo.create(origin);
@@ -620,7 +629,13 @@ test("Haitang prefers only its current-day same-origin attendance form over cale
   for (const rejected of [element("立即签到（第 1 天，可获得 10 魔力值）", {tag: "INPUT", action: "https://evil.test/attendance.php"}), element("立即签到（第 1 天，可获得 10 魔力值）", {tag: "INPUT", action: "/attendance.php?action=retroactive"}), calendar]) {
     assert.equal(adapter.action(documentFixture("", [rejected]), current), null);
   }
-  assert.equal(adapter.action(documentFixture("", [submit]), "https://www.htpt.cc/index.php"), null);
+  const home = "https://www.htpt.cc/index.php";
+  assert.equal(adapter.action(documentFixture("", [submit]), home), null);
+  const currentDayEntry = element("签到", {href: "/attendance.php?action=sign"});
+  assert.equal(adapter.inspect(documentFixture("", [currentDayEntry]), home).status, "ready");
+  for (const href of ["/attendance.php?action=sign&day=1", "https://other.test/attendance.php?action=sign"]) {
+    assert.equal(adapter.action(documentFixture("", [element("签到", {href})]), home), null);
+  }
   assert.equal(adapter.inspect(documentFixture("", [submit], {captcha: true}), current).status, "manual_required");
 });
 

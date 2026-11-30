@@ -1,6 +1,6 @@
 (() => {
   const version = chrome.runtime.getManifest().version;
-  const contentRevision = "2026-11-29-captcha-status-v128";
+  const contentRevision = "2026-11-30-site-attendance-v131";
   const suppressAuto = globalThis.NetSurfReadOnlyInjection === true;
   delete globalThis.NetSurfReadOnlyInjection;
   if (globalThis.NetSurfContentStarted === contentRevision) return;
@@ -80,7 +80,9 @@
       }
       if (globalThis.NetSurfRules?.get(location.origin)?.renderedHome || globalThis.NetSurfRules?.get(location.origin)?.renderedCalendar && document.querySelector('#app, .user-strip')) {
         // The SPA's HTML response is only a shell, even when its document status is 404.
-        let inspection;
+        const rule = globalThis.NetSurfRules?.get(location.origin);
+        const onAttendancePage = rule?.renderedAttendancePath && rule.renderedAttendancePath === location.pathname && !location.search && !location.hash;
+        let inspection, canReadAttendancePage;
         let revealAfter = 0;
         while (true) {
           if (globalThis.NetSurfRules?.get(location.origin)?.renderedHome && Date.now() >= revealAfter && !document.querySelector('.usermenu__drop')) {
@@ -88,12 +90,12 @@
             if (trigger && piggo.visible(trigger)) { trigger.click(); revealAfter = Date.now() + 1000; }
           }
           inspection = piggo.inspect(document, location.href);
-          if (Object.values(piggo.profile(document)).some(Boolean) && (dataOnly || inspection.status !== "unknown") || ["blocked", "debugging", "login_required", "manual_required"].includes(inspection.status)) break;
+          canReadAttendancePage = !dataOnly && onAttendancePage && Boolean(document.querySelector("main") && document.querySelector("button.usermenu__trigger"));
+          if (canReadAttendancePage || Object.values(piggo.profile(document)).some(Boolean) && (dataOnly || inspection.status !== "unknown") || ["blocked", "debugging", "login_required", "manual_required"].includes(inspection.status)) break;
           await wait(200, controller.signal);
         }
         const profile = piggo.profile(document);
         const diagnostic = diagnose(document, {url: location.href, status: 200}, inspection.status);
-        const rule = globalThis.NetSurfRules?.get(location.origin);
         if (dataOnly && !skipDetails && rule?.ownAccountPattern) {
           // Let the official lazy menu finish mounting its own profile link.
           await wait(0, controller.signal);
@@ -135,7 +137,7 @@
             }
           }
         }
-        if (!dataOnly && globalThis.NetSurfRules?.get(location.origin)?.renderedHome && ["ready", "already_done", "pending", "error"].includes(inspection.status) && Object.values(profile).some(Boolean)) {
+        if (!dataOnly && rule?.renderedHome && ["ready", "already_done", "pending", "error", "unknown"].includes(inspection.status) && (canReadAttendancePage || Object.values(profile).some(Boolean))) {
           // The official frontend can retain an old calendar and even show a
           // failure after the server has recorded today's attendance. Check its
           // read-only status before any submission and during confirmation.
@@ -152,6 +154,7 @@
             if (day !== new Date().toDateString() || body?.code !== 0 || typeof body.data?.checked_today !== "boolean") throw new Error("Invalid attendance status");
             if (body.data.checked_today) inspection = {status: "already_done", message: "官网当日签到状态已确认完成"};
             else if (inspection.status === "already_done") inspection = {status: "unknown", message: "官网当日签到状态与日历不一致，已停止提交"};
+            else if (inspection.status === "unknown") inspection = {status: "unknown", message: "官网确认今日未签到，当前页面未识别到签到控件"};
           } catch {
             inspection = {status: "unknown", message: "未能核验官网当日签到状态，已停止提交；账号资料仍可刷新"};
           } finally {
@@ -314,10 +317,12 @@
   }
 
   async function signin(timeoutMs, continuation = false, operationId) {
-    if (continuation && (!piggo.continueAttendanceForm || new URL(location.href).pathname !== site.signinPath)) return piggo.result("unknown", location.href);
+    const rule = globalThis.NetSurfRules?.get(location.origin);
+    const continuationPath = rule?.renderedAttendancePath || site?.signinPath;
+    if (continuation && (!piggo.continueAttendanceForm || location.pathname !== continuationPath)) return piggo.result("unknown", location.href);
     if (submitted) return piggo.result("pending", location.href);
     submitted = true;
-    const fresh = continuation ? piggo.result(piggo.inspect(document, location.href).status, location.href) : await freshSnapshot(timeoutMs, false, false, true, true);
+    const fresh = continuation && !rule?.renderedAttendancePath ? piggo.result(piggo.inspect(document, location.href).status, location.href) : await freshSnapshot(timeoutMs, false, false, true, true);
     if (fresh.status !== "ready") {
       submitted = false;
       return fresh;
@@ -384,7 +389,7 @@
         submitted = false;
         return {...piggo.result("error", location.href), message: "签到提交许可已失效，未再次点击"};
       }
-      if ((globalThis.NetSurfRules?.get(location.origin)?.modalAttendance || globalThis.NetSurfRules?.get(location.origin)?.renderedCalendar || globalThis.NetSurfRules?.get(location.origin)?.renderedHome) && (await refreshOnly() || piggo.action(document, location.href, true) !== control || continuation && location.pathname !== site.signinPath)) {
+      if ((globalThis.NetSurfRules?.get(location.origin)?.modalAttendance || globalThis.NetSurfRules?.get(location.origin)?.renderedCalendar || globalThis.NetSurfRules?.get(location.origin)?.renderedHome) && (await refreshOnly() || piggo.action(document, location.href, true) !== control || continuation && location.pathname !== continuationPath)) {
         submitted = false;
         return {...piggo.result("error", location.href), message: "签到控件或设置已变化，未再次点击"};
       }

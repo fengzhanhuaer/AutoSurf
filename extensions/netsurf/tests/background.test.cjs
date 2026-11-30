@@ -1276,6 +1276,24 @@ test("explicit attendance verification can recover a failed submission without s
   assert.ok(runtime.actions.every(action => action[0] !== "signin"));
 });
 
+test("TTG verifies a submitted result in a separate read-only page when its original tab is blocked by a dialog", async () => {
+  const siteId = "totheglory.im";
+  const day = require("../sites.js").day();
+  const runtime = harness({
+    tabs: [{...tab, status: "complete", url: "https://totheglory.im/index.php"}],
+    inspect: id => id === tab.id ? new Error("fixture browser dialog") : "already_done",
+    initial: {autoEnabled: false, sites: {[siteId]: {enabled: true}},
+      ["operation:" + siteId]: {day, phase: "submitted", awaitingConfirmation: true},
+      ["lastResult:" + siteId]: {status: "error", confirmationFailed: true}}
+  });
+  const result = await runtime.send({type: "inspect", siteId, background: true, verifySignin: true});
+  assert.equal(result.signinState.status, "already_done");
+  assert.equal(runtime.state["verifiedDay:" + siteId], day);
+  assert.equal(runtime.state["operation:" + siteId].awaitingConfirmation, false);
+  assert.equal(runtime.actions.filter(action => action[0] === "create").length, 1);
+  assert.ok(runtime.actions.every(action => action[0] !== "signin" && !(action[0] === "remove" && action[1] === tab.id)));
+});
+
 test("a failed attendance verification preserves the last successful profile refresh", async () => {
   const siteId = "htpt.cc";
   const refresh = {status: "success", time: new Date().toISOString()};
